@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mario Kart World Interactive Map (local)</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<style>
+  @font-face { font-family:'Open Sans'; font-weight:400; src:url('assets/fonts/opensans-400.ttf') format('truetype'); }
+  @font-face { font-family:'Open Sans'; font-weight:700; src:url('assets/fonts/opensans-700.ttf') format('truetype'); }
+  :root { --tx:#FDFBFF; --panel:#182A29; --line:rgba(200,200,200,.4); --accent:#7FC2E5; --sw:330px; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#4E7BB2; color:var(--tx); font:14px/1.45 'Open Sans',sans-serif; }
+  #app { display:flex; height:100%; position:relative; }
+  #map { flex:1; min-width:0; }
+
+  #left-sidebar { width:var(--sw); min-width:var(--sw); display:flex; flex-direction:column; position:relative; z-index:5;
+    background:var(--panel); color:var(--tx);
+    border-right:1px solid var(--line); transition:margin-left .25s ease; }
+  #left-sidebar.closed { margin-left:calc(-1 * var(--sw)); }
+  .sidebar-close { position:absolute; top:50%; right:-23px; width:23px; height:48px; margin-top:-24px; background:var(--panel);
+    border:1px solid var(--line); border-left:0; cursor:pointer; display:flex; align-items:center; justify-content:center; user-select:none; }
+  .sidebar-close .arrow { transition:transform .25s; }
+  #left-sidebar.closed .sidebar-close .arrow { transform:rotate(180deg); }
+  #left-sidebar * { scrollbar-width:none; }
+  #left-sidebar *::-webkit-scrollbar { display:none; }
+  .panel { display:flex; flex-direction:column; height:100%; min-height:0; }
+
+  .brand { text-align:center; padding:0 0 4px; }
+  .logo-banner { display:block; padding:14px 14px 0; }
+  .logo-banner img { width:100%; max-width:220px; height:auto; display:block; margin:0 auto; }
+  h1.subtitle { font-family:'Open Sans',sans-serif; font-weight:700; font-size:28px; line-height:1.1; margin:6px 10px 2px; text-transform:none; }
+  .credit { font-size:11px; opacity:.75; margin:0 0 4px; }
+  hr { border:0; border-top:1px solid var(--line); margin:8px 12px; opacity:.5; flex:0 0 auto; }
+
+  button, input[type=search] { font:inherit; color:var(--tx); background:transparent; border:1px solid var(--line); padding:5px 10px; border-radius:0; }
+  button { cursor:pointer; }
+  button:hover { background:rgba(255,255,255,.1); }
+
+  /* map switcher, like MapGenie's .map-switcher-panel */
+  .map-switcher-panel { display:flex; gap:0; padding:0 12px; }
+  a.map-link { flex:1; text-align:center; padding:7px 0; cursor:pointer; user-select:none; border:1px solid var(--line);
+    font-family:'Open Sans',sans-serif; font-weight:700; font-size:18px; text-decoration:none; color:var(--tx); }
+  a.map-link + a.map-link { border-left:0; }
+  a.map-link:hover { background:rgba(255,255,255,.1); }
+  a.map-link.selected { background:var(--tx); color:var(--panel); }
+
+  #left-sidebar-buttons { display:flex; gap:6px; padding:0 12px; }
+  #left-sidebar-buttons button { flex:1; font-weight:700; padding:6px 0; }
+  #search-wrapper { padding:0 12px; }
+  #search-input-wrapper { display:flex; gap:6px; }
+  #search-input { flex:1; min-width:0; }
+  #search-input::placeholder { color:var(--tx); opacity:.7; }
+  #search-close.d-none { display:none; }
+  #search-results { display:none; max-height:260px; overflow:auto; margin-top:8px; border:1px solid var(--line); background:rgba(0,0,0,.35); }
+  #search-results.open { display:block; }
+  .sr { padding:6px 8px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,.4); }
+  .sr:hover { background:rgba(255,255,255,.1); }
+  .sr .t { display:block; } .sr .c { font-size:11px; opacity:.7; }
+  .sr-empty { padding:8px; opacity:.7; }
+
+  #categories-wrapper { flex:1; overflow:auto; min-height:0; margin-top:6px; }
+  #categories-wrapper.hidden { display:none; }
+  .group-heading { margin:0; }
+  .group-heading .header { width:100%; text-align:left; border:0; padding:6px 12px 0; margin-top:8px;
+    font-family:'Open Sans',sans-serif; font-weight:700; font-size:22px; font-weight:400; }
+  .group-heading .header:hover { background:none; }
+  .group-categories { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:0 6px; }
+  .category-item { display:flex; align-items:center; gap:6px; padding:3px 6px; cursor:pointer; user-select:none; }
+  .category-item:hover { background:rgba(255,255,255,.08); }
+  .category-item .icon { height:24px; flex:0 0 auto; background-repeat:no-repeat; }
+  .category-item .title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+  .category-item .bubble { font-size:12px; opacity:.8; font-variant-numeric:tabular-nums; }
+  .category-item.category-hidden .title { text-decoration:line-through; opacity:.6; }
+  .category-item.category-hidden .icon, .category-item.category-hidden .bubble { opacity:.4; }
+  .foot { display:flex; gap:6px; align-items:center; padding:8px 12px; border-top:1px solid var(--line); font-size:12px; }
+  .foot #stats { flex:1; } .foot button { padding:3px 8px; font-size:12px; }
+  input[hidden] { display:none; }
+
+  #crosshair { display:none; position:absolute; left:50%; top:50%; width:18px; height:18px; margin:-9px 0 0 -9px; z-index:2; pointer-events:none;
+    background:linear-gradient(#fff,#fff) 50% / 2px 100% no-repeat, linear-gradient(#fff,#fff) 50% / 100% 2px no-repeat; filter:drop-shadow(0 0 2px #000); }
+  @media (hover:none) { #crosshair { display:block; } }
+  #coord-box { position:absolute; left:10px; bottom:10px; z-index:2; pointer-events:none; padding:5px 12px; background:rgba(24,42,41,.92);
+    border:1px solid var(--line); border-left:3px solid var(--tx); font-size:14px; white-space:nowrap; }
+  #coord-box .rg { font-family:'Open Sans',sans-serif; font-weight:700; font-size:18px; }
+
+  .maplibregl-popup { max-width:420px !important; }
+  .maplibregl-popup-content { background:var(--panel); color:var(--tx); border:1px solid var(--line);
+    border-radius:0; padding:10px 10px 0; max-width:420px; max-height:calc(100vh - 70px); overflow:auto; font-family:'Open Sans',sans-serif; }
+  .maplibregl-popup-tip { border-top-color:var(--panel) !important; border-bottom-color:var(--panel) !important; }
+  .maplibregl-popup-close-button { color:var(--tx); font-size:20px; }
+  .pop h3 { font-family:'Open Sans',sans-serif; font-weight:700; font-size:24px; margin:0 22px 4px 0; text-transform:uppercase; }
+  .pop .c { font-size:12px; font-style:italic; }
+  .pop .tag { display:inline-block; margin:2px 2px 2px 0; padding:0 7px; font-size:10px; border:1px solid var(--line); text-transform:uppercase; }
+  .pop .desc { font-size:13px; margin:6px 0 12px; }
+  .pop .desc a { color:var(--accent); text-decoration:underline; }
+  .pop .desc ul, .pop .desc ol { margin:4px 0; padding-left:18px; }
+  .pop .desc h4 { margin:6px 0 2px; }
+  .pop .shot { display:block; width:100%; max-height:200px; object-fit:cover; margin:8px 0 0; }
+  .pop code { display:block; float:right; font-size:12px; opacity:.6; }
+  .pop .acts { display:flex; margin:5px -10px 0; clear:both; position:sticky; bottom:0; background:var(--panel); }
+  .pop .acts button { flex:1; border:0; border-top:1px solid var(--line); padding:7px; font-size:15px; }
+  .pop .acts button:not(:last-child) { border-right:1px solid var(--line); }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="left-sidebar">
+    <div class="sidebar-close" title="Hide / show the panel"><span class="arrow">◀</span></div>
+    <div class="panel">
+      <div class="brand">
+        <div class="logo-banner"><img src="assets/logo.png" alt="Mario Kart World"></div>
+        <h1 class="subtitle">Mario Kart World Interactive Map</h1>
+      </div>
+      <hr>
+      <div id="left-sidebar-buttons">
+        <button id="show-all" title="Alt+A">Show All</button>
+        <button id="hide-all" title="Alt+S">Hide All</button>
+      </div>
+      <hr>
+      <div id="search-wrapper">
+        <div id="search-input-wrapper">
+          <button id="search-close" class="d-none" type="button" title="Clear search">X</button>
+          <input id="search-input" type="search" placeholder="Search..." autocomplete="off" aria-label="Search map locations">
+          <button id="search-submit" type="button">Search</button>
+        </div>
+        <div id="search-results"></div>
+      </div>
+      <div id="categories-wrapper"><div id="categories"></div></div>
+      <div class="foot">
+        <span id="stats">loading…</span>
+        <button id="exp" title="Export your progress to a JSON file">Export</button>
+        <button id="imp" title="Import progress from a JSON file">Import</button>
+        <input type="file" id="impf" accept="application/json" hidden>
+      </div>
+    </div>
+  </aside>
+  <div id="map"></div>
+</div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script>
+const KEY = 'mk_world.found.v1';
+const MAP_KEY = 'mk_world.map.v1';
+const vkey = (slug) => `mk_world.visible.${slug}.v1`;
+let found = new Set();
+try { found = new Set(Object.keys(JSON.parse(localStorage.getItem(KEY) || '{}'))); } catch {}
+const save = () => localStorage.setItem(KEY, JSON.stringify(Object.fromEntries([...found].map(i => [i, 1]))));
+
+let map, game, current, positions = {}, spriteSize = [792, 792], useSprite = true;
+const cache = {};                       // slug -> { groups, locs, byId, catTitle, catInfo, allCatIds, visible }
+let catCounts = new Map(), searchQuery = null, previousVisible = null, tagTitle = new Map();
+let S = null;                           // state of the current map
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function getJson(url) { const r = await fetch(url); if (!r.ok) throw new Error(`${r.status} ${url}`); return r.json(); }
+const isPhone = () => window.innerWidth < 700;
+
+async function loadMap(slug) {
+  if (cache[slug]) return cache[slug];
+  const [groups, locs] = await Promise.all([getJson(`data/${slug}/categories.json`), getJson(`data/${slug}/locations.json`)]);
+  const st = { slug, groups, locs, byId: new Map(), catTitle: new Map(), catInfo: new Map(), allCatIds: [], visible: new Set() };
+  st.zones = await getJson(`data/${slug}/zones.json`);
+  locs.forEach(l => st.byId.set(String(l.id), l));
+  groups.forEach(g => g.categories.forEach(c => {
+    st.catTitle.set(String(c.id), c.title);
+    if (c.info) st.catInfo.set(String(c.id), c.info);
+    st.allCatIds.push(String(c.id));
+    if (c.visible) st.visible.add(String(c.id));
+  }));
+  try {
+    const stored = JSON.parse(localStorage.getItem(vkey(slug)));
+    if (Array.isArray(stored)) { const ok = new Set(st.allCatIds); st.visible = new Set(stored.map(String).filter(id => ok.has(id))); }
+  } catch {}
+  return (cache[slug] = st);
+}
+const vis = () => S.visible;
+const saveVisible = () => localStorage.setItem(vkey(S.slug), JSON.stringify([...(searchQuery !== null && previousVisible ? previousVisible : S.visible)]));
+
+(async function boot() {
+  [game, positions] = await Promise.all([getJson('data/game.json'), getJson('data/marker-positions.json').catch(() => ({}))]);
+  spriteSize = [game.spriteWidth || 792, game.spriteHeight || 792];
+  tagTitle = new Map((game.tags || []).map(t => [t.id, t.title]));
+  const qp = new URLSearchParams(location.search).get('map') || localStorage.getItem(MAP_KEY);
+  current = game.maps.find(m => m.slug === qp) || game.maps[0];
+  S = await loadMap(current.slug);
+  const b = current.bounds;
+
+  const sources = {}, layers = [{ id: 'bg', type: 'background', paint: { 'background-color': '#4E7BB2' } }];
+  for (const m of game.maps) {
+    const bb = m.bounds;
+    sources['src-' + m.slug] = { type: 'raster', tiles: [m.tile.pattern], tileSize: 256, minzoom: m.tile.min_zoom,
+      maxzoom: m.tile.tiles_max_zoom, bounds: [bb[0], bb[1], bb[2], bb[3]] };
+    layers.push({ id: 'base-' + m.slug, type: 'raster', source: 'src-' + m.slug,
+      layout: { visibility: m.slug === current.slug ? 'visible' : 'none' } });
+  }
+  sources.locs = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+
+  map = new maplibregl.Map({
+    container: 'map', maxZoom: 20, maxPitch: 0, dragRotate: false,
+    center: [current.start_lng, current.start_lat], zoom: current.initial_zoom - 1,
+    attributionControl: { compact: true },
+    style: { version: 8, sources, layers },
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
+  map.touchPitch.disable();
+  await new Promise(res => map.on('load', res));
+
+  await loadSprites();
+  addMarkerLayer();
+  const cross = document.createElement('div'); cross.id = 'crosshair'; map.getContainer().appendChild(cross);
+  setupCoordBox();
+  bindMapEvents();
+  bindSidebar();
+  buildSwitcher();
+  applyMap(false);
+  const hid = location.hash.slice(1), hl = S.byId.get(hid);
+  if (hl) { map.jumpTo({ center: [hl.x, hl.y], zoom: Math.max(map.getZoom(), 11) }); openPopup(hl); }
+})().catch(e => { $('stats').textContent = 'load error: ' + e.message; console.error(e); });
+
+// zones are the named parts of the map image: the island and the dungeon insets
+const pip = (poly, x, y) => {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+const segDist = (x, y, a, b) => {
+  const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+};
+function zoneAt(ll) {
+  const Z = S.zones, n = 256 * 2 ** Z.z;
+  const X = (ll.lng + 180) / 360 * n - Z.x0;
+  const Y = (1 - Math.asinh(Math.tan(ll.lat * Math.PI / 180)) / Math.PI) / 2 * n - Z.y0;
+  const row = Z.rows[Math.floor(Y / Z.step)];
+  const c = row && row[Math.floor(X / Z.step)];
+  return c && c !== '.' ? Z.names[c.charCodeAt(0) - 97] : null;
+}
+function setupCoordBox() {
+  const box = document.createElement('div');
+  box.id = 'coord-box'; box.style.display = 'none';
+  map.getContainer().appendChild(box);
+  const show = (ll) => {
+    const bb = current.bounds;
+    if (ll.lng < bb[0] || ll.lng > bb[2] || ll.lat < bb[1] || ll.lat > bb[3]) { box.style.display = 'none'; return; }
+    const region = zoneAt(ll);
+    if (!region) { box.style.display = 'none'; return; }
+    box.innerHTML = `<span class="rg">${esc(region)}</span>`;
+    box.style.display = '';
+  };
+  map.on('mousemove', (e) => show(e.lngLat));
+  map.getCanvas().addEventListener('mouseleave', () => { if (matchMedia('(hover: hover)').matches) box.style.display = 'none'; });
+  map.on('move', () => { if (!matchMedia('(hover: hover)').matches) show(map.getCenter()); });
+  show(map.getCenter());
+}
+
+function applyMap(move = true) {
+  for (const m of game.maps) map.setLayoutProperty('base-' + m.slug, 'visibility', m.slug === current.slug ? 'visible' : 'none');
+  map.setMinZoom(current.tile.min_zoom - 1);
+  const bb = current.bounds;
+  map.setMaxBounds([[bb[0] - 0.3, bb[1] - 0.3], [bb[2] + 0.3, bb[3] + 0.3]]);
+  if (move) map.jumpTo({ center: [current.start_lng, current.start_lat], zoom: current.initial_zoom - 1 });
+  localStorage.setItem(MAP_KEY, current.slug);
+  document.querySelectorAll('a.map-link').forEach(a => a.classList.toggle('selected', a.dataset.slug === current.slug));
+  catCounts = new Map();
+  renderCategories();
+  refresh();
+}
+
+function buildSwitcher() {
+  const box = $('map-switcher');
+  if (!box) return;
+  for (const m of game.maps) {
+    const a = document.createElement('a');
+    a.className = 'map-link'; a.dataset.slug = m.slug; a.textContent = m.title;
+    a.href = `?map=${m.slug}`;
+    a.onclick = async (e) => {
+      e.preventDefault();
+      if (m.slug === current.slug) return;
+      if (searchQuery !== null) clearSearch();
+      currentPopup?.remove();
+      current = m;
+      S = await loadMap(m.slug);
+      history.replaceState(null, '', `?map=${m.slug}`);
+      applyMap(true);
+    };
+    box.appendChild(a);
+  }
+}
+
+async function loadSprites() {
+  if (!Object.keys(positions).length) { useSprite = false; return; }
+  try {
+    const img = new Image();
+    img.src = 'assets/markers.png';
+    await img.decode();
+    const cv = document.createElement('canvas');
+    cv.width = img.width; cv.height = img.height;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    for (const [id, p] of Object.entries(positions)) {
+      const d = ctx.getImageData(p.x, p.y, p.width, p.height);
+      map.addImage('m' + id, { width: p.width, height: p.height, data: new Uint8Array(d.data.buffer) }, { pixelRatio: p.pixelRatio || 2 });
+    }
+  } catch (e) { console.warn('sprite atlas failed, using dots', e); useSprite = false; }
+}
+
+function addMarkerLayer() {
+  if (useSprite) {
+    map.addLayer({ id: 'markers', type: 'symbol', source: 'locs',
+      layout: { 'icon-image': ['concat', 'm', ['get', 'cat']], 'icon-size': 1, 'icon-anchor': 'bottom',
+        'icon-allow-overlap': true, 'icon-ignore-placement': true },
+      paint: { 'icon-opacity': ['case', ['==', ['get', 'found'], 1], 0.28, 1] }, filter: markerFilter() });
+  } else {
+    map.addLayer({ id: 'markers', type: 'circle', source: 'locs',
+      paint: { 'circle-radius': 5, 'circle-color': ['case', ['==', ['get', 'found'], 1], '#888', '#c33'], 'circle-stroke-width': 1 },
+      filter: markerFilter() });
+  }
+}
+
+function markerFilter() {
+  const f = ['all'];
+  f.push(S.visible.size ? ['in', ['get', 'cat'], ['literal', [...S.visible]]] : ['==', ['get', 'cat'], '']);
+  if (searchQuery !== null) {
+    const ids = searchMatches(searchQuery).map(l => Number(l.id));
+    f.push(ids.length ? ['in', ['get', 'id'], ['literal', ids]] : ['==', ['get', 'id'], -1]);
+  }
+  return f;
+}
+
+function bindMapEvents() {
+  map.on('click', 'markers', (e) => { const l = S.byId.get(String(e.features[0].properties.id)); if (l) openPopup(l); });
+  map.on('contextmenu', 'markers', (e) => toggleFound(String(e.features[0].properties.id)));
+  map.on('mouseenter', 'markers', () => (map.getCanvas().style.cursor = 'pointer'));
+  map.on('mouseleave', 'markers', () => (map.getCanvas().style.cursor = ''));
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-loc], a[data-cat]');
+    if (a) {
+      e.preventDefault();
+      if (a.dataset.loc) showLocation(a.dataset.loc); else setVisible([a.dataset.cat], true);
+      return;
+    }
+    const b = e.target.closest('.pop .acts button[data-id]');
+    if (!b) return;
+    toggleFound(b.dataset.id);
+    b.textContent = found.has(b.dataset.id) ? 'Unmark' : 'Mark found';
+  });
+}
+
+function toggleFound(id) { found.has(id) ? found.delete(id) : found.add(id); save(); refresh(); }
+
+function md(text) {
+  const inline = (t) => esc(t)
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*\*/g, '')
+    .replace(/(^|[^\w/=])_(?=\S)(.+?)(?<=\S)_(?!\w)/g, '$1<i>$2</i>')
+    .replace(/\[([^\[\]]+)\]\(\s*\)/g, '$1')
+    .replace(/\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\(((?:https?|loc|cat|region):[^)\s]+)\)/g, (m, label, url) => {
+      const id = url.match(/(?:[?&]locationIds=|^loc:)(\d+)/), cat = url.match(/(?:[?&]catIds=|^cat:)(\d+)/);
+      if (/^(?:loc|cat|region):|mapgenie\.io\/[^/]+\/maps\//.test(url) && (id || cat)) {
+        if ((id && !S.byId.has(id[1])) || (cat && !id && !S.catTitle.has(cat[1]))) return label;
+        return `<a href="#" ${id ? `data-loc="${id[1]}"` : `data-cat="${cat[1]}"`}>${label}</a>`;
+      }
+      return label;   // everything stays local: no links out to the web
+    });
+  let out = '', list = '';
+  const close = () => { if (list) { out += `</${list}>`; list = ''; } };
+  for (const line of String(text).split('\n')) {
+    const li = line.match(/^\s*(?:([-*])|\d+\.)\s+(.*)$/);
+    if (li) { const tag = li[1] ? 'ul' : 'ol'; if (list !== tag) { close(); out += `<${tag}>`; list = tag; } out += `<li>${inline(li[2])}</li>`; continue; }
+    close();
+    const h = line.match(/^\s*#{1,6}\s+(.*)$/);
+    if (h) out += `<h4>${inline(h[1].trim())}</h4>`;
+    else if (line.trim()) out += inline(line.trim()) + '<br>';
+  }
+  close();
+  return out;
+}
+
+function showLocation(id) {
+  const l = S.byId.get(String(id));
+  if (!l) return;
+  if (!S.visible.has(String(l.category_id))) setVisible([String(l.category_id)], true);
+  map.flyTo({ center: [l.x, l.y], zoom: 15 });
+  openPopup(l);
+}
+
+const popupImages = (l) => (l.media || []).filter(m => m.type === 'image' && m.local)
+  .map(m => `<a href="${esc(m.local)}" target="_blank"><img class="shot" loading="lazy" src="${esc(m.local)}" alt=""></a>`).join('');
+
+let currentPopup = null;
+function openPopup(l) {
+  currentPopup?.remove();
+  currentPopup = new maplibregl.Popup({ offset: 22 }).setLngLat([l.x, l.y]).setHTML(`<div class="pop">
+      <div class="c">${esc(S.catTitle.get(String(l.category_id)) || 'Location')}</div>
+      <h3>${esc(l.title || 'Unnamed')}</h3>
+      ${(l.tags || []).map(t => `<span class="tag">${esc(tagTitle.get(t) || '')}</span>`).join('')}
+      ${popupImages(l)}
+      ${l.description ? `<div class="desc">${md(l.description)}</div>` : ''}
+      ${S.catInfo.get(String(l.category_id)) ? `<div class="desc">${md(S.catInfo.get(String(l.category_id)))}</div>` : ''}
+      <code>${l.y.toFixed(5)}, ${l.x.toFixed(5)}</code>
+      <div class="acts"><button data-id="${esc(l.id)}">${found.has(String(l.id)) ? 'Unmark' : 'Mark found'}</button></div>
+    </div>`).addTo(map);
+  const fit = () => fitPopup(currentPopup);
+  currentPopup.getElement().addEventListener('load', fit, true);
+  requestAnimationFrame(() => (map.isMoving() ? map.once('moveend', fit) : fit()));
+}
+
+function fitPopup(p) {
+  if (!p || !p.isOpen()) return;
+  const r = p.getElement().getBoundingClientRect(), m = map.getContainer().getBoundingClientRect(), pad = 12;
+  const shift = (lo, hi, mlo, mhi) => lo < mlo + pad ? lo - mlo - pad : hi > mhi - pad ? hi - mhi + pad : 0;
+  const dx = shift(r.left, r.right, m.left, m.right), dy = shift(r.top, r.bottom, m.top, m.bottom);
+  if (dx || dy) map.panBy([dx, dy], { duration: 250 });
+}
+
+function setVisible(ids, on) { ids.forEach(id => on ? S.visible.add(String(id)) : S.visible.delete(String(id))); renderCategories(); refresh(); }
+function soloVisible(ids) { S.visible = new Set(ids.map(String)); renderCategories(); refresh(); }
+
+function searchMatches(q) {
+  q = q.trim().toLowerCase();
+  if (!q) return [];
+  return S.locs.filter(l => (l.title || '').toLowerCase().includes(q) ||
+    (S.catTitle.get(String(l.category_id)) || '').toLowerCase().includes(q) || (l.description || '').toLowerCase().includes(q));
+}
+
+function runSearch() {
+  const q = $('search-input').value;
+  if (!q.trim()) return;
+  if (searchQuery === null) previousVisible = new Set(S.visible);
+  searchQuery = q;
+  $('categories-wrapper').classList.add('hidden');
+  $('search-close').classList.remove('d-none');
+  const res = searchMatches(q), box = $('search-results');
+  box.classList.add('open');
+  box.innerHTML = res.length ? '' : '<div class="sr-empty">No results</div>';
+  res.slice(0, 100).forEach(l => {
+    const d = document.createElement('div');
+    d.className = 'sr';
+    d.innerHTML = `<span class="t">${esc(l.title || 'Unnamed')}</span><span class="c">${esc(S.catTitle.get(String(l.category_id)) || '')}</span>`;
+    d.onclick = () => { map.flyTo({ center: [l.x, l.y], zoom: 15 }); openPopup(l); };
+    box.appendChild(d);
+  });
+  if (res.length > 100) box.insertAdjacentHTML('beforeend', `<div class="sr-empty">+${res.length - 100} more…</div>`);
+  refresh();
+}
+
+function clearSearch() {
+  searchQuery = null;
+  $('search-input').value = '';
+  $('search-results').classList.remove('open');
+  $('categories-wrapper').classList.remove('hidden');
+  $('search-close').classList.add('d-none');
+  if (previousVisible) S.visible = previousVisible;
+  previousVisible = null;
+  renderCategories(); refresh();
+}
+
+function bindSidebar() {
+  $('show-all').onclick = () => setVisible(S.allCatIds, true);
+  $('hide-all').onclick = () => { S.visible.clear(); renderCategories(); refresh(); };
+  document.querySelector('#left-sidebar .sidebar-close').onclick = () => {
+    $('left-sidebar').classList.toggle('closed');
+    setTimeout(() => map.resize(), 270);
+  };
+  $('search-submit').onclick = runSearch;
+  $('search-close').onclick = clearSearch;
+  $('search-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
+  $('search-input').addEventListener('input', () => { if (searchQuery === null) renderCategories(); });
+
+  $('exp').onclick = () => {
+    const json = JSON.stringify({ version: 1, exported_at: new Date().toISOString(), found: [...found] }, null, 2);
+    if (window.AndroidApp) { window.AndroidApp.saveFile('mk_world-progress.json', json); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.download = 'mk_world-progress.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('imp').onclick = () => $('impf').click();
+  $('impf').onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (!Array.isArray(j.found)) throw new Error('missing "found" list');
+      const ids = j.found.map(String);
+      if (!confirm(`Replace your current progress (${found.size} found) with the imported file (${ids.length} found)?`)) return;
+      found = new Set(ids); save(); refresh();
+    } catch (err) { alert('Import failed: ' + err.message); }
+  };
+
+  document.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (k === 'f' || k === '/') { e.preventDefault(); $('left-sidebar').classList.remove('closed'); $('search-input').focus(); }
+    } else if (e.altKey) {
+      if (k === 'a') { e.preventDefault(); $('show-all').click(); }
+      else if (k === 's') { e.preventDefault(); $('hide-all').click(); }
+    } else if (!e.shiftKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
+      const d = { w: [0, -100], s: [0, 100], a: [-100, 0], d: [100, 0] }[k];
+      if (d) { e.preventDefault(); map.panBy(d, { duration: 300 }); }
+    }
+  });
+}
+
+function spriteIcon(cid) {
+  const p = positions[cid], icon = document.createElement('span');
+  icon.className = 'icon';
+  if (!p) return icon;
+  const f = 24 / p.height;
+  icon.style.backgroundImage = 'url(assets/markers.png)';
+  icon.style.backgroundSize = `${spriteSize[0] * f}px ${spriteSize[1] * f}px`;
+  icon.style.backgroundPosition = `${-p.x * f}px ${-p.y * f}px`;
+  icon.style.width = `${p.width * f}px`;
+  return icon;
+}
+
+const countText = (cid) => { const c = catCounts.get(cid) || { found: 0, total: 0 }; return `${c.found}/${c.total}`; };
+
+function updateCounts() {
+  catCounts = new Map();
+  for (const l of S.locs) {
+    const k = String(l.category_id), c = catCounts.get(k) || { found: 0, total: 0 };
+    c.total++;
+    if (found.has(String(l.id))) c.found++;
+    catCounts.set(k, c);
+  }
+  document.querySelectorAll('#categories .bubble').forEach(n => { n.textContent = countText(n.dataset.cid); });
+}
+
+function renderCategories() {
+  updateCounts();
+  const q = searchQuery === null ? $('search-input').value.trim().toLowerCase() : '';
+  const root = $('categories');
+  root.innerHTML = '';
+  for (const g of S.groups) {
+    // only categories that have pins on this map
+    const rows = g.categories.filter(c => catCounts.has(String(c.id)) && (!q || c.title.toLowerCase().includes(q)));
+    if (!rows.length) continue;
+    const ids = rows.map(c => String(c.id));
+    const h = document.createElement('h2');
+    h.className = 'group-heading';
+    const hb = document.createElement('button');
+    hb.className = 'header'; hb.textContent = g.title;
+    hb.onclick = () => setVisible(ids, !ids.every(id => S.visible.has(id)));
+    hb.oncontextmenu = (e) => { e.preventDefault(); soloVisible(ids); };
+    h.appendChild(hb);
+    const body = document.createElement('div');
+    body.className = 'group-categories';
+    for (const c of rows) {
+      const cid = String(c.id), row = document.createElement('div');
+      row.className = 'category-item ' + (S.visible.has(cid) ? 'category-visible' : 'category-hidden');
+      row.append(spriteIcon(cid));
+      const t = document.createElement('span'); t.className = 'title'; t.textContent = c.title;
+      const n = document.createElement('span'); n.className = 'bubble'; n.dataset.cid = cid; n.textContent = countText(cid);
+      row.append(t, n);
+      row.onclick = () => setVisible([cid], !S.visible.has(cid));
+      row.oncontextmenu = (e) => { e.preventDefault(); soloVisible([cid]); };
+      body.appendChild(row);
+    }
+    root.append(h, body);
+  }
+}
+
+function refresh() {
+  saveVisible();
+  const feats = S.locs.map(l => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [l.x, l.y] },
+    properties: { id: Number(l.id), cat: String(l.category_id), found: found.has(String(l.id)) ? 1 : 0 } }));
+  map.getSource('locs').setData({ type: 'FeatureCollection', features: feats });
+  map.setFilter('markers', markerFilter());
+  updateCounts();
+  const f = S.locs.filter(l => found.has(String(l.id))).length;
+  $('stats').innerHTML = `<b>${f.toLocaleString()}</b> / ${S.locs.length.toLocaleString()} found`;
+}
+</script>
+</body>
+</html>

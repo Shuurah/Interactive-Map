@@ -1,0 +1,21 @@
+# map databases and built APK (publish the APK as a GitHub release asset)
+dist/
+*.db
+*.apk
+
+# build output
+build/
+app/build/
+.gradle/
+*.class
+
+# local config / secrets
+local.properties
+*.jks
+*.keystore
+keystore.properties
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store

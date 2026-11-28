@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zelda: Phantom Hourglass - Interactive Map</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="vendor/introjs.min.css">
+<style>
+  :root { --bg:#12140f; --panel:#10111A; --line:#33372b; --fg:#e6e2d3; --dim:#9a9a88; --acc:#E3B94D; --sw:330px; --rw:92px; }
+  * { box-sizing: border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:13px/1.45 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  #app { display:flex; height:100%; position:relative; }
+  #main { flex:1; min-width:0; position:relative; }
+  #map { position:absolute; inset:0; }
+
+  /* left sidebar */
+  #left-sidebar { width:var(--sw); min-width:var(--sw); display:flex; flex-direction:column;
+    background:var(--panel); border-right:1px solid var(--line); position:relative;
+    transition:margin-left .25s ease; z-index:5; }
+  #left-sidebar.closed { margin-left:calc(-1 * var(--sw)); }
+  .sidebar-close { position:absolute; top:50%; right:-18px; width:18px; height:56px; margin-top:-28px;
+    background:var(--panel); border:1px solid var(--line); border-left:0; border-radius:0 6px 6px 0;
+    cursor:pointer; display:flex; align-items:center; justify-content:center; color:var(--dim); user-select:none; }
+  .sidebar-close:hover { color:var(--acc); }
+  .sidebar-close .arrow { transition:transform .25s; }
+  #left-sidebar.closed .sidebar-close .arrow { transform:rotate(180deg); }
+
+  .panel { display:flex; flex-direction:column; height:100%; min-height:0; }
+  .brand { padding:8px 10px 6px; text-align:center; }
+  .brand img { width:100%; height:auto; display:block; margin:0 auto; border-radius:6px; }
+  .brand h1.subtitle { font-family:Georgia,'Times New Roman',serif; font-size:16px; font-weight:normal; margin:0; color:var(--fg); letter-spacing:1px; line-height:1.25; }
+  [hidden] { display:none !important; }
+  .worlds { display:flex; gap:6px; padding:10px 12px; }
+  .world-link { flex:1; text-align:center; padding:5px 6px; background:#242821; cursor:pointer; user-select:none;
+    border:1px solid var(--line); border-radius:5px; font-weight:600; }
+  .world-link:hover { color:var(--acc); border-color:var(--acc); }
+  hr { border:0; border-top:1px solid var(--line); margin:0; }
+  #left-sidebar * { scrollbar-width:none; }
+  #left-sidebar *::-webkit-scrollbar { display:none; }
+
+  button, input[type=search] { background:#242821; color:var(--fg); border:1px solid var(--line);
+    border-radius:5px; padding:5px 8px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--acc); color:var(--acc); }
+
+  /* map switcher */
+  .switcher { padding:8px 12px; }
+  .scene-link { cursor:pointer; user-select:none; display:block; padding:3px 4px; }
+  .scene-link:hover, .scene-link.selected { color:var(--acc); }
+  .scene-head { display:block; padding:8px 4px 3px; color:var(--acc); font-size:14px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; }
+  .switcher-expander { cursor:pointer; color:var(--fg); font-size:16px; font-weight:700; padding:8px 0; user-select:none; }
+  .switcher-expander:before { content:'+'; display:inline-block; width:14px; color:var(--acc); }
+  .switcher-expander.expanded:before { content:'−'; }
+  #scenes-list { display:none; max-height:240px; overflow:auto; margin-top:4px; }
+  #scenes-list.open { display:block; }
+
+  /* buttons */
+  #left-sidebar-buttons { display:flex; gap:6px; padding:8px 12px; }
+  #left-sidebar-buttons button { flex:1; }
+  #tutorial-button { flex:0 0 32px !important; font-weight:700; }
+
+  /* search */
+  #search-wrapper { padding:8px 12px; }
+  #search-input-wrapper { display:flex; gap:6px; }
+  #search-input { flex:1; min-width:0; }
+  #search-close.d-none { display:none; }
+  #search-results { display:none; max-height:260px; overflow:auto; margin-top:8px; border:1px solid var(--line); border-radius:5px; }
+  #search-results.open { display:block; }
+  .sr { padding:6px 8px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .sr:last-child { border-bottom:0; }
+  .sr:hover { background:#22261e; }
+  .sr .t { display:block; }
+  .sr .c { font-size:11px; color:var(--dim); }
+  .sr-empty { padding:8px; color:var(--dim); }
+
+  /* categories */
+  #categories-wrapper { flex:1; overflow:auto; min-height:0; }
+  #categories-wrapper.hidden { display:none; }
+  .group-heading { margin:0; }
+  .group-heading .header { width:100%; text-align:left; background:none; border:0; border-top:1px solid var(--line);
+    border-radius:0; padding:9px 12px; font-weight:700; color:var(--acc); letter-spacing:.3px; font-size:13px; }
+  .group-heading .header:hover { background:#22261e; }
+  .category-item { display:flex; align-items:center; gap:8px; padding:3px 12px 3px 18px; cursor:pointer; user-select:none; }
+  .category-item:hover { background:#22261e; }
+  .category-item .icon { width:24px; height:30px; flex:0 0 24px; position:relative; }
+  .category-item .icon svg { position:absolute; left:0; top:0; width:24px; height:30px; display:block; }
+  .category-item .icon .face { position:absolute; left:4px; top:4px; width:16px; height:16px; border-radius:50%; background:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; font-size:10px; font-weight:700; color:#222; }
+  .category-item .icon .face img { width:12px; height:12px; object-fit:contain; image-rendering:pixelated; }
+  .category-item .icon img { max-width:100%; max-height:100%; object-fit:contain; image-rendering:pixelated; }
+  .category-item .icon .dot { width:20px; height:20px; border-radius:50%; border:2px solid #fff; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:#fff; text-shadow:0 0 2px #000; }
+  .category-item .title { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .category-item .bubble { min-width:30px; text-align:center; font-size:11px; color:var(--dim);
+    background:#242821; border-radius:9px; padding:0 7px; font-variant-numeric:tabular-nums; }
+  .category-item.category-hidden .title, .category-item.category-hidden .bubble, .category-item.category-hidden .icon { opacity:.4; }
+
+  .foot { display:flex; gap:6px; align-items:center; padding:8px 12px; border-top:1px solid var(--line); font-size:11px; color:var(--dim); }
+  .foot #stats { flex:1; }
+  .foot button { padding:3px 8px; font-size:11px; }
+  .foot #stats b { color:var(--fg); }
+  #note { font-size:11px; color:var(--dim); padding:6px 12px; border-top:1px solid var(--line); }
+
+  /* map overlays */
+  #scene-box { position:absolute; left:10px; bottom:10px; z-index:2; pointer-events:none; padding:5px 12px;
+    background:rgba(16,17,26,.88); border:1px solid #6b5d2e; border-left:3px solid var(--acc); border-radius:3px;
+    font:700 15px Georgia,'Times New Roman',serif; color:#f2ecd6; letter-spacing:.3px; white-space:nowrap; }
+  #crosshair { display:none; position:absolute; left:50%; top:50%; width:16px; height:16px; margin:-8px 0 0 -8px; z-index:2; pointer-events:none;
+    background:linear-gradient(#e8d9a0,#e8d9a0) 50% / 2px 100% no-repeat, linear-gradient(#e8d9a0,#e8d9a0) 50% / 100% 2px no-repeat; }
+  @media (hover: none) { #crosshair { display:block; } }
+  #back { position:absolute; left:10px; top:10px; z-index:3; display:none; }
+  /* right sidebar (floors), same behaviour as the left one */
+  #right-sidebar { width:var(--rw); min-width:var(--rw); display:flex; flex-direction:column; background:var(--panel);
+    border-left:1px solid var(--line); position:relative; transition:margin-right .25s ease; z-index:5; }
+  #right-sidebar.closed { margin-right:calc(-1 * var(--rw)); }
+  #right-sidebar .sidebar-close { right:auto; left:-18px; border:1px solid var(--line); border-right:0; border-radius:6px 0 0 6px; }
+  #right-sidebar .sidebar-close .arrow { transform:rotate(180deg); }
+  #right-sidebar.closed .sidebar-close .arrow { transform:none; }
+  #right-sidebar .head { padding:10px 6px 4px; text-align:center; font-weight:700; color:var(--acc); letter-spacing:.3px; font-size:13px; }
+  #floors { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; justify-content:center; gap:4px; padding:8px; scrollbar-width:none; }
+  #floors::-webkit-scrollbar { display:none; }
+  #floors button { padding:9px 0; width:100%; flex:0 0 auto; font-weight:700; font-size:12px; background:rgba(16,17,26,.88); }
+  #floors button.on { background:var(--acc); color:#10111A; border-color:var(--acc); }
+
+  .mk { width:32px; height:40px; cursor:pointer; }
+  .mk svg { position:absolute; left:0; top:0; width:32px; height:40px; overflow:visible; display:block; }
+  .mk .face { position:absolute; left:5px; top:4px; width:22px; height:22px; border-radius:50%; background:#fffffff0; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; color:#222; }
+  .mk .face img { max-width:18px; max-height:18px; object-fit:contain; image-rendering:pixelated; -webkit-user-drag:none; }
+  .mk.found { opacity:.35; filter:grayscale(.8); }
+
+  .introjs-tooltip { color:#222; }
+  .maplibregl-popup-content { background:var(--panel); color:var(--fg); border:1px solid var(--line);
+    border-radius:7px; padding:12px 14px; max-width:290px; max-height:calc(100vh - 70px); overflow-y:auto; }
+  .maplibregl-popup-tip { border-top-color:var(--panel) !important; border-bottom-color:var(--panel) !important; }
+  .pop h3 { margin:0 0 4px; font-size:14px; }
+  .pop .c { font-size:11px; color:var(--acc); text-transform:uppercase; letter-spacing:.4px; }
+  .pop p { margin:8px 0; white-space:pre-wrap; color:#cfcbbd; font-size:12px; }
+  .pop .md { margin:8px 0; color:#cfcbbd; font-size:12px; line-height:1.45; max-height:220px; overflow:auto; }
+  .pop .md ul { margin:4px 0; padding-left:18px; } .pop .md code { background:#0006; padding:0 3px; border-radius:3px; }
+  .pop .md a { color:#8cc8ff; cursor:pointer; text-decoration:underline; } .pop .md a.missing { color:#f88; text-decoration:line-through; cursor:default; }
+  .pop .md .h { font-weight:700; color:#e8c36a; }
+  .pop .acts { display:flex; gap:6px; margin-top:10px; }
+  .pop .acts button { flex:1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="left-sidebar">
+    <div class="sidebar-close" title="Hide / show the panel"><span class="arrow">◀</span></div>
+    <div class="panel">
+      <div class="brand">
+        <img id="logo-sidebar" src="assets/logo.png" alt="The Legend of Zelda: Phantom Hourglass - Interactive Map">
+      </div>
+      <div class="worlds" id="worlds"></div>
+      <hr>
+      <div class="switcher">
+        <div id="scenes-expander" class="switcher-expander">Islands &amp; Temples</div>
+        <div id="scenes-list"></div>
+      </div>
+      <div id="left-sidebar-buttons">
+        <button id="tutorial-button" title="Quick tour">?</button>
+        <button id="show-all" title="Alt+A">Show All</button>
+        <button id="hide-all" title="Alt+S">Hide All</button>
+      </div>
+      <hr>
+      <div id="search-wrapper">
+        <div id="search-input-wrapper">
+          <button id="search-close" class="d-none" type="button" title="Clear search">X</button>
+          <input id="search-input" type="search" placeholder="Search... " autocomplete="off" aria-label="Search map locations">
+          <button id="search-submit" type="button">Search</button>
+        </div>
+        <div id="search-results"></div>
+      </div>
+      <div id="categories-wrapper"><div id="categories"></div></div>
+      <div class="foot">
+        <span id="stats">loading…</span>
+        <button id="exp" title="Export your progress (checked locations) to a JSON file">Export</button>
+        <button id="imp" title="Import progress from a JSON file">Import</button>
+        <input type="file" id="impf" accept="application/json" hidden>
+      </div>
+    </div>
+  </aside>
+  <div id="main">
+    <div id="map"></div>
+    <button id="back">← Great Sea</button>
+    <div id="scene-box"></div>
+  </div>
+  <aside id="right-sidebar" hidden>
+    <div class="sidebar-close" title="Hide / show the floors"><span class="arrow">◀</span></div>
+    <div class="head">Floors</div>
+    <div id="floors"></div>
+  </aside>
+</div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/intro.min.js"></script>
+<script>
+const KEY = 'phantom_hourglass.found.v1';
+const VKEY = 'phantom_hourglass.visible.v1';
+let found = new Set();
+try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); found = new Set(Object.keys(o).filter(k => o[k])); } catch {}
+const save = () => localStorage.setItem(KEY, JSON.stringify(Object.fromEntries([...found].map(i => [i, 1]))));
+
+const S = 0.01;
+const ll = (x, y, w, h) => [(x - w / 2) * S, -(y - h / 2) * S];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const isPhone = () => window.innerWidth < 700;
+
+let G, groups = [], locs = [], byId = new Map(), catById = new Map(), allCatIds = [];
+let visible = new Set(), previousVisible = null, searchQuery = null;
+let catCounts = new Map();
+let map, scene = null, layer = 0, touched = false;
+let markers = new Map(), currentPopup = null;
+
+const saveVisible = () => {
+  const set = searchQuery !== null && previousVisible ? previousVisible : visible;
+  localStorage.setItem(VKEY, JSON.stringify([...set]));
+};
+
+function revealMap(fn) {
+  const sb = $('left-sidebar');
+  if (isPhone() && !sb.classList.contains('closed')) {
+    sb.classList.add('closed');
+    setTimeout(() => { map.resize(); fn(); }, 280);
+  } else fn();
+}
+
+(async function boot() {
+  const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${r.status} ${u}`); return r.json(); };
+  [G, groups, locs] = await Promise.all([get('data/game.json'), get('data/categories.json'), get('data/locations.json')]);
+  locs.forEach(l => byId.set(String(l.id), l));
+  groups.forEach(g => g.categories.forEach(c => { catById.set(String(c.id), c); allCatIds.push(String(c.id)); }));
+  visible = new Set(allCatIds);
+  try {
+    const stored = JSON.parse(localStorage.getItem(VKEY));
+    if (Array.isArray(stored)) { const valid = new Set(allCatIds); visible = new Set(stored.map(String).filter(id => valid.has(id))); }
+    else if (stored && typeof stored === 'object') visible = new Set(allCatIds.filter(id => stored[id] !== false));
+  } catch {}
+
+  map = new maplibregl.Map({
+    container: 'map', style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0d0f0a' } }] },
+    center: [0, 0], zoom: 6, minZoom: 3, maxZoom: 10, attributionControl: false, dragRotate: false,
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  map.touchZoomRotate.disableRotation();
+  const cross = document.createElement('div'); cross.id = 'crosshair'; map.getContainer().appendChild(cross);
+  map.on('resize', () => { if (scene) fitScene(!touched); });
+  map.on('movestart', e => { if (e.originalEvent) touched = true; });
+  await new Promise(res => map.on('load', res));
+  buildScenes();
+  bindSidebar();
+  renderCategories();
+  openScene(location.hash.slice(1) || 'sea');
+})().catch(e => { $('stats').textContent = 'load error: ' + e.message; console.error(e); });
+
+/* ---------- scenes ---------- */
+function buildScenes() {
+  const w = document.createElement('div');
+  w.className = 'world-link'; w.textContent = 'Great Sea';
+  w.onclick = () => revealMap(() => openScene('sea'));
+  $('worlds').appendChild(w);
+  let h = '';
+  [['island', 'Islands'], ['temple', 'Temples & Dungeons']].forEach(([g, n]) => {
+    h += `<span class="scene-head">${n}</span>`;
+    G.scenes.filter(s => s.group === g).forEach(s => h += `<span class="scene-link" data-s="${s.id}">${esc(s.title)}</span>`);
+  });
+  $('scenes-list').innerHTML = h;
+  $('scenes-list').onclick = (e) => { const s = e.target.dataset.s; if (s) revealMap(() => openScene(s)); };
+  $('scenes-expander').onclick = () => { $('scenes-expander').classList.toggle('expanded'); $('scenes-list').classList.toggle('open'); };
+  $('back').onclick = () => goBack();
+  window.__navBack = () => scene.id !== 'sea' && (goBack(), true);
+}
+
+function setImage(sc, li) {
+  if (map.getLayer('img')) map.removeLayer('img');
+  if (map.getSource('img')) map.removeSource('img');
+  const L = sc.layers[li], w = L.w, h = L.h;
+  map.addSource('img', { type: 'image', url: L.url, coordinates: [ll(0, 0, w, h), ll(w, 0, w, h), ll(w, h, w, h), ll(0, h, w, h)] });
+  map.addLayer({ id: 'img', type: 'raster', source: 'img', paint: { 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } });
+}
+
+// back goes to the island holding the pin that links to this map (the sea when there is none)
+function parentOf(id) {
+  const links = locs.filter(l => l.go === id && l.scene !== id);
+  return (links.find(l => l.scene !== 'sea') || links[0] || { scene: 'sea' }).scene;
+}
+function goBack() { openScene(parentOf(scene.id)); }
+
+function openScene(id, li) {
+  const sc = G.scenes.find(s => s.id === id) || G.scenes[0];
+  currentPopup?.remove();
+  scene = sc; layer = li || 0; location.hash = sc.id;
+  setImage(sc, layer);
+  touched = false; fitScene(true);
+  document.querySelectorAll('.scene-link').forEach(e => e.classList.toggle('selected', e.dataset.s === sc.id));
+  $('scene-box').textContent = sc.title;
+  $('back').style.display = sc.id === 'sea' ? 'none' : 'block';
+  if (sc.id !== 'sea') { const pt = (G.scenes.find(x => x.id === parentOf(sc.id)) || {}).title || 'Great Sea'; $('back').textContent = '← ' + pt; }
+  drawFloors(); render();
+}
+
+function fitScene(reset) {
+  const L = scene.layers[0], b = [ll(0, 0, L.w, L.h), ll(L.w, L.h, L.w, L.h)];
+  const m = Math.max(L.w, L.h) * S * 0.06, pad = Math.max(L.w, L.h) * S * 3;
+  const box = [[b[0][0] - m, b[1][1] - m], [b[1][0] + m, b[0][1] + m]];
+  map.setMaxBounds(null); map.setMinZoom(0);
+  const cam = map.cameraForBounds(box, { padding: 0 });
+  if (reset) map.jumpTo({ center: cam.center, zoom: cam.zoom });
+  map.setMinZoom(Math.min(cam.zoom, map.getZoom()));
+  map.setMaxBounds([[b[0][0] - pad, b[1][1] - pad], [b[1][0] + pad, b[0][1] + pad]]);
+}
+
+function drawFloors() {
+  const f = $('floors');
+  const rs = $('right-sidebar'), was = rs.hidden;
+  rs.hidden = scene.layers.length < 2;
+  if (was !== rs.hidden) setTimeout(() => map.resize(), 30);
+  if (scene.layers.length < 2) { f.innerHTML = ''; return; }
+  f.innerHTML = scene.layers.map((l, i) => `<button class="${i === layer ? 'on' : ''}" data-i="${i}">${esc(l.label)}</button>`).join('');
+  f.onclick = (e) => { const i = e.target.dataset.i; if (i == null) return; layer = +i; currentPopup?.remove(); setImage(scene, layer); drawFloors(); render(); };
+}
+
+/* ---------- markers ---------- */
+const searchMatches = (q) => {
+  q = q.trim().toLowerCase();
+  if (!q) return [];
+  return locs.filter(l => (l.title || '').toLowerCase().includes(q) ||
+    (catById.get(String(l.category_id))?.title || '').toLowerCase().includes(q) ||
+    (l.description || '').toLowerCase().includes(q));
+};
+
+function toggleFound(id) {
+  id = String(id);
+  found.has(id) ? found.delete(id) : found.add(id);
+  save(); render(); updateCounts();
+}
+
+/* Markdown subset for pin text: **bold**, *italic*, `code`, "- " lists, "## " headings,
+   [text](https://url), and pin references: [[id]], [[id|text]], [[Exact title]], [text](pin:id) */
+function mdInline(t) {
+  t = esc(t);
+  const ref = (key, txt) => {
+    key = key.trim().replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const l = byId.get(key) || locs.find(x => x.title === key);
+    return l ? `<a data-pin="${l.id}">${txt || esc(l.title)}</a>` : `<a class="missing">${txt || esc(key)}</a>`;
+  };
+  return t.replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, k, x) => ref(k, x))
+    .replace(/\[([^\]]+)\]\(pin:([^)]+)\)/g, (m, x, k) => ref(k, x))
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
+}
+function md(src) {
+  let out = '', list = false;
+  for (const line of String(src || '').split('\n')) {
+    const li = line.match(/^\s*[-*] (.*)/);
+    if (li) { if (!list) { out += '<ul>'; list = true; } out += '<li>' + mdInline(li[1]) + '</li>'; continue; }
+    if (list) { out += '</ul>'; list = false; }
+    const h = line.match(/^#{1,3} (.*)/);
+    out += h ? `<div class="h">${mdInline(h[1])}</div>` : (line.trim() ? mdInline(line) + '<br>' : '<div style="height:6px"></div>');
+  }
+  return out + (list ? '</ul>' : '');
+}
+function gotoPin(id) {
+  const l = byId.get(String(id));
+  if (!l) return;
+  if (!scene || scene.id !== l.scene || layer !== (l.layer || 0)) openScene(l.scene, l.layer || 0);
+  const L = scene.layers[layer];
+  map.easeTo({ center: ll(l.x, l.y, L.w, L.h), zoom: Math.max(map.getZoom(), map.getMinZoom() + 1.5), duration: 600 });
+  setTimeout(() => openPopup(l), 650);
+}
+
+function openPopup(l, el) {
+  currentPopup?.remove();
+  const c = catById.get(String(l.category_id));
+  const L = scene.layers[layer];
+  const d = document.createElement('div');
+  d.className = 'pop';
+  d.innerHTML = `<div class="c">${esc(c ? c.title : 'Location')}</div><h3>${esc(l.title || 'Unnamed')}</h3>${l.description ? `<div class="md">${md(l.description)}</div>` : ''}<div class="acts"></div>`;
+  d.addEventListener('click', (e) => { const a = e.target.closest('a[data-pin]'); if (a) { e.preventDefault(); gotoPin(a.dataset.pin); } });
+  const acts = d.querySelector('.acts');
+  const fb = document.createElement('button');
+  fb.textContent = found.has(String(l.id)) ? 'Unmark' : 'Mark found';
+  fb.onclick = () => { currentPopup?.remove(); toggleFound(l.id); };
+  acts.appendChild(fb);
+  if (l.go) {
+    const gb = document.createElement('button');
+    gb.textContent = 'Open map →';
+    gb.onclick = () => openScene(l.go);
+    acts.appendChild(gb);
+  }
+  currentPopup = new maplibregl.Popup({ offset: 18 }).setLngLat(ll(l.x, l.y, L.w, L.h)).setDOMContent(d).addTo(map);
+}
+
+function render() {
+  markers.forEach(m => m.remove()); markers = new Map();
+  const L = scene.layers[layer];
+  const multi = scene.layers.length > 1 && scene.group === 'temple';
+  const ids = searchQuery !== null ? new Set(searchMatches(searchQuery).map(l => String(l.id))) : null;
+  locs.forEach(l => {
+    if (l.scene !== scene.id) return;
+    if (multi && (l.layer || 0) !== layer) return;
+    const c = catById.get(String(l.category_id));
+    if (!visible.has(String(l.category_id))) return;
+    if (ids && !ids.has(String(l.id))) return;
+    const el = document.createElement('div');
+    el.className = 'mk' + (found.has(String(l.id)) ? ' found' : '');
+    const ic = l.icon || c.icon;
+    el.innerHTML = `<svg viewBox="0 0 32 40"><path d="M16 39C16 39 2 24 2 15a14 14 0 0 1 28 0c0 9-14 24-14 24z" fill="${c.color}" stroke="#000" stroke-opacity=".55" stroke-width="1.5"/></svg><div class="face"></div>`;
+    const face = el.querySelector('.face');
+    if (ic) { const im = document.createElement('img'); im.src = ic; im.draggable = false; face.appendChild(im); }
+    else face.textContent = c.glyph;
+    el.addEventListener('click', (e) => { e.stopPropagation(); openPopup(l); });
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleFound(l.id); });
+    let t = null, long = false;
+    el.addEventListener('touchstart', () => { long = false; t = setTimeout(() => { long = true; toggleFound(l.id); }, 600); }, { passive: true });
+    ['touchend', 'touchmove', 'touchcancel'].forEach(ev => el.addEventListener(ev, () => clearTimeout(t), { passive: true }));
+    el.addEventListener('click', (e) => { if (long) { e.stopImmediatePropagation(); long = false; currentPopup?.remove(); } }, true);
+    markers.set(String(l.id), new maplibregl.Marker({ element: el, anchor: 'center', offset: [0, -20] }).setLngLat(ll(l.x, l.y, L.w, L.h)).addTo(map));
+  });
+}
+
+function showLocation(l) {
+  if (!visible.has(String(l.category_id))) { visible.add(String(l.category_id)); renderCategories(); }
+  const go = () => { if (scene.id !== l.scene || layer !== (l.layer || 0)) openScene(l.scene, l.layer || 0); else render(); openPopup(l); const L = scene.layers[layer]; map.easeTo({ center: ll(l.x, l.y, L.w, L.h) }); };
+  revealMap(go);
+}
+
+/* ---------- sidebar ---------- */
+function setVisible(ids, on) {
+  ids.forEach(id => on ? visible.add(String(id)) : visible.delete(String(id)));
+  renderCategories(); refresh();
+}
+function soloVisible(ids) { visible = new Set(ids.map(String)); renderCategories(); refresh(); }
+function refresh() { saveVisible(); render(); updateCounts(); }
+
+function runSearch() {
+  const q = $('search-input').value;
+  if (!q.trim()) return;
+  if (searchQuery === null) previousVisible = new Set(visible);
+  searchQuery = q;
+  $('categories-wrapper').classList.add('hidden');
+  $('search-close').classList.remove('d-none');
+  const res = searchMatches(q);
+  const box = $('search-results');
+  box.classList.add('open');
+  box.innerHTML = res.length ? '' : '<div class="sr-empty">No results</div>';
+  res.slice(0, 100).forEach(l => {
+    const d = document.createElement('div');
+    d.className = 'sr';
+    const sc = G.scenes.find(s => s.id === l.scene);
+    d.innerHTML = `<span class="t">${esc(l.title || 'Unnamed')}</span><span class="c">${esc(catById.get(String(l.category_id))?.title || '')} · ${esc(sc ? sc.title : '')}</span>`;
+    d.onclick = () => showLocation(l);
+    box.appendChild(d);
+  });
+  if (res.length > 100) box.insertAdjacentHTML('beforeend', `<div class="sr-empty">+${res.length - 100} more…</div>`);
+  render();
+}
+
+function clearSearch() {
+  searchQuery = null;
+  $('search-input').value = '';
+  $('search-results').classList.remove('open');
+  $('categories-wrapper').classList.remove('hidden');
+  $('search-close').classList.add('d-none');
+  if (previousVisible) visible = previousVisible;
+  previousVisible = null;
+  renderCategories(); refresh();
+}
+
+function startTour() {
+  const RC = matchMedia('(hover: none)').matches ? 'Long press' : 'Right click';
+  introJs().setOptions({
+    skipLabel: 'Exit', showStepNumbers: false,
+    steps: [
+      { intro: '<b>Tutorial</b><p>Welcome! Click next to get a quick tour of the features.</p>' },
+      { element: $('worlds'), intro: '<b>Maps</b><p>Jump back to the Great Sea, or pick an island or temple below. Temples have one button per floor on the right of the map.</p>' },
+      { element: $('categories-wrapper'), intro: `<b>Categories</b><p>Click a category to show/hide its markers. Click a group header to toggle the whole group. ${RC} to show only that category/group.</p>` },
+      { element: $('search-wrapper'), intro: '<b>Search</b><p>Search every map for a location. Press X to leave the search.</p>' },
+      { element: $('stats'), intro: `<b>Progress</b><p>${RC} a marker (or use its popup button) to mark it as found. Progress is stored in this browser.</p>` },
+    ],
+  }).start();
+}
+
+function bindSidebar() {
+  $('show-all').onclick = () => setVisible(allCatIds, true);
+  $('hide-all').onclick = () => { visible.clear(); renderCategories(); refresh(); };
+  $('tutorial-button').onclick = startTour;
+  document.querySelector('#left-sidebar .sidebar-close').onclick = () => {
+    $('left-sidebar').classList.toggle('closed');
+    setTimeout(() => map.resize(), 270);
+  };
+  document.querySelector('#right-sidebar .sidebar-close').onclick = () => {
+    $('right-sidebar').classList.toggle('closed');
+    setTimeout(() => map.resize(), 270);
+  };
+  $('search-submit').onclick = runSearch;
+  $('search-close').onclick = clearSearch;
+  $('search-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
+  $('search-input').addEventListener('input', () => { if (searchQuery === null) renderCategories(); });
+
+  $('exp').onclick = () => {
+    const data = { version: 1, exported_at: new Date().toISOString(), found: [...found],
+      visible: [...(searchQuery !== null && previousVisible ? previousVisible : visible)] };
+    const json = JSON.stringify(data, null, 2);
+    if (window.AndroidApp) { window.AndroidApp.saveFile('phantom_hourglass-progress.json', json); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.download = 'phantom_hourglass-progress.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('imp').onclick = () => $('impf').click();
+  $('impf').onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (!Array.isArray(j.found)) throw new Error('missing "found" list');
+      const ids = j.found.map(String).filter(id => byId.has(id));
+      const hasFilters = Array.isArray(j.visible);
+      if (!confirm(`Replace your current progress (${found.size} found) with the imported file (${ids.length} found${hasFilters ? ', with filters' : ''})?`)) return;
+      found = new Set(ids);
+      save();
+      if (hasFilters) {
+        const cats = new Set(allCatIds);
+        visible = new Set(j.visible.map(String).filter(id => cats.has(id)));
+        previousVisible = null;
+        if (searchQuery !== null) clearSearch();
+        renderCategories();
+      }
+      refresh();
+    } catch (err) {
+      alert('Import failed: ' + err.message);
+    }
+  };
+
+  document.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (k === 'f' || k === '/') { e.preventDefault(); $('left-sidebar').classList.remove('closed'); $('search-input').focus(); }
+    } else if (e.altKey) {
+      if (k === 'a') { e.preventDefault(); $('show-all').click(); }
+      else if (k === 's') { e.preventDefault(); $('hide-all').click(); }
+    } else if (!e.shiftKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
+      const d = { w: [0, -100], s: [0, 100], a: [-100, 0], d: [100, 0] }[k];
+      if (d) { e.preventDefault(); map.panBy(d, { duration: 300 }); }
+    }
+  });
+}
+
+function countText(cid) {
+  const c = catCounts.get(cid) || { found: 0, total: 0 };
+  return `${c.found}/${c.total}`;
+}
+
+function updateCounts() {
+  catCounts = new Map();
+  for (const l of locs) {
+    const k = String(l.category_id);
+    const c = catCounts.get(k) || { found: 0, total: 0 };
+    c.total++;
+    if (found.has(String(l.id))) c.found++;
+    catCounts.set(k, c);
+  }
+  document.querySelectorAll('#categories .bubble').forEach(n => { n.textContent = countText(n.dataset.cid); });
+  const f = locs.filter(l => found.has(String(l.id))).length;
+  $('stats').innerHTML = `<b>${f.toLocaleString()}</b> / ${locs.length.toLocaleString()} found`;
+}
+
+function renderCategories() {
+  if (!catCounts.size) updateCounts();
+  const q = searchQuery === null ? $('search-input').value.trim().toLowerCase() : '';
+  const root = $('categories');
+  root.innerHTML = '';
+  for (const g of groups) {
+    const rows = g.categories.filter(c => !q || c.title.toLowerCase().includes(q));
+    if (!rows.length) continue;
+    const ids = rows.map(c => String(c.id));
+    const h = document.createElement('h2');
+    h.className = 'group-heading';
+    const hb = document.createElement('button');
+    hb.className = 'header';
+    hb.textContent = g.title;
+    hb.onclick = () => setVisible(ids, !ids.every(id => visible.has(id)));
+    hb.oncontextmenu = (e) => { e.preventDefault(); soloVisible(ids); };
+    h.appendChild(hb);
+    const body = document.createElement('div');
+    body.className = 'group-categories';
+    for (const c of rows) {
+      const cid = String(c.id);
+      const row = document.createElement('div');
+      row.className = 'category-item ' + (visible.has(cid) ? 'category-visible' : 'category-hidden');
+      const icon = document.createElement('span');
+      icon.className = 'icon';
+      icon.innerHTML = `<svg viewBox="0 0 32 40"><path d="M16 39C16 39 2 24 2 15a14 14 0 0 1 28 0c0 9-14 24-14 24z" fill="${c.color}" stroke="#000" stroke-opacity=".55" stroke-width="1.5"/></svg><div class="face">${c.icon ? `<img src="${esc(c.icon)}" alt="">` : esc(c.glyph)}</div>`;
+      const t = document.createElement('span');
+      t.className = 'title'; t.textContent = c.title;
+      const n = document.createElement('span');
+      n.className = 'bubble'; n.dataset.cid = cid; n.textContent = countText(cid);
+      row.append(icon, t, n);
+      row.onclick = () => setVisible([cid], !visible.has(cid));
+      row.oncontextmenu = (e) => { e.preventDefault(); soloVisible([cid]); };
+      let tm = null, long = false;
+      row.addEventListener('touchstart', () => { long = false; tm = setTimeout(() => { long = true; soloVisible([cid]); }, 600); }, { passive: true });
+      ['touchend', 'touchmove', 'touchcancel'].forEach(ev => row.addEventListener(ev, () => clearTimeout(tm), { passive: true }));
+      row.addEventListener('click', (e) => { if (long) { e.stopImmediatePropagation(); long = false; } }, true);
+      body.appendChild(row);
+    }
+    root.append(h, body);
+  }
+}
+</script>
+</body>
+</html>
