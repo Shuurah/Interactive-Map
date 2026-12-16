@@ -43,6 +43,10 @@ The `tools/` folder holds the scripts used to pack a game into a `.db` (`pack-da
 
 The app can check this repository's latest release for a newer version, every hour (on by default) or on demand from **Settings > Updates**.
 
+## AI usage 
+This project was made entierly with ai, i had acces to a premium model and i wanted to test the limit of the said model
+(i don't have acces to it anymore so i will do everything by hand as of now)
+
 ## Contributing
 
 Bug reports and suggestions are welcome as issues.
