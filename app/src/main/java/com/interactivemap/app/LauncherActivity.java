@@ -50,6 +50,8 @@ import java.io.InputStream;
 public class LauncherActivity extends Activity {
     private static final int PICK = 1;
     private static final int SAVE_ZIP = 4;
+    private String[] scope;
+    private String zipName = "hyrule-maps-progress.zip";
     private static final int LOAD_ZIP = 5;
     private TextView settingsStatus;
     private byte[] pendingZip;
@@ -62,6 +64,12 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // hourly update check is on by default; schedule it the first time the app runs
+        if (!prefs().contains("auto_update")) {
+            prefs().edit().putBoolean("auto_update", true).apply();
+            UpdateChecker.schedule(this, true);
+        }
+        updateNewGames();
         showList();
     }
 
@@ -74,7 +82,9 @@ public class LauncherActivity extends Activity {
             getIntent().removeExtra("update");
             showUpdates();
             checkUpdate();
-        } else if (current == -1) autoCheck();
+        } else if (current == -1) {
+            autoCheck();
+        }
     }
 
     @Override
@@ -87,7 +97,7 @@ public class LauncherActivity extends Activity {
     private void autoCheck() {
         final SharedPreferences sp = prefs();
         final String slug = repoSlug();
-        if (!sp.getBoolean("auto_update", false) || slug == null || checking
+        if (!sp.getBoolean("auto_update", true) || slug == null || checking
             || System.currentTimeMillis() - sp.getLong("update_last_check", 0) < UpdateChecker.HOUR) return;
         sp.edit().putLong("update_last_check", System.currentTimeMillis()).apply();
         new Thread(() -> {
@@ -97,7 +107,7 @@ public class LauncherActivity extends Activity {
                     if (current != -1) return;
                     new AlertDialog.Builder(this)
                         .setTitle("Update available")
-                        .setMessage("Version " + r[0] + " is available (installed " + appVersion() + "). Install it now?")
+                        .setMessage("Version " + r[0] + " is available (installed " + appVersion() + ").\n\nPlease update the app to get the latest games and security patches. It's better to be on a Wi-Fi network to download update.")
                         .setPositiveButton("Install", (d, w) -> { showUpdates(); checkUpdate(); })
                         .setNegativeButton("Later", null)
                         .show();
@@ -109,8 +119,8 @@ public class LauncherActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (current == -5 || current == -6) showSettings();
-        else if (current == -3 || current == -4) showUpdatesDownloads();
+        if (current == -7) reorderBack();
+        else if (current == -5 || current == -4 || current == -3) showSettings();
         else if (current != -1) showList();
         else if (searchBox != null && searchBox.getVisibility() == View.VISIBLE) closeSearch();
         else super.onBackPressed();
@@ -125,6 +135,14 @@ public class LauncherActivity extends Activity {
         View p = (View) searchBox.getParent();
         p.setFocusableInTouchMode(true);
         p.requestFocus();
+    }
+
+    private ScrollView scrolled(LinearLayout root) {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(Color.rgb(20, 20, 24));
+        sv.addView(root);
+        return sv;
     }
 
     private LinearLayout page() {
@@ -153,19 +171,9 @@ public class LauncherActivity extends Activity {
         return img;
     }
 
-    private void showList() {
-        current = -1;
-        LinearLayout root = page();
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(0, 0, 0, dp(16));
-        ImageView searchIcon = new ImageView(this);
-        searchIcon.setImageResource(android.R.drawable.ic_menu_search);
-        searchIcon.setColorFilter(Color.WHITE);
-        searchIcon.setPadding(dp(8), 0, dp(8), 0);
-        final boolean gridOn = prefs().getBoolean("grid_view", false);
-        // shows the layout it switches to
-        View toggle = new View(this) {
+    // shows the layout it switches to
+    private View layoutToggle(final boolean gridOn) {
+        return new View(this) {
             @Override
             protected void onDraw(android.graphics.Canvas c) {
                 android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -187,6 +195,24 @@ public class LauncherActivity extends Activity {
                 }
             }
         };
+    }
+
+    private ScrollView listSv;
+    private int listY;
+
+    private void showList() {
+        if (listSv != null) listY = listSv.getScrollY();
+        current = -1;
+        LinearLayout root = page();
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, 0, 0, dp(16));
+        ImageView searchIcon = new ImageView(this);
+        searchIcon.setImageResource(android.R.drawable.ic_menu_search);
+        searchIcon.setColorFilter(Color.WHITE);
+        searchIcon.setPadding(dp(8), 0, dp(8), 0);
+        final boolean gridOn = prefs().getBoolean("grid_view", false);
+        View toggle = layoutToggle(gridOn);
         toggle.setContentDescription(gridOn ? "Show 1 column" : "Show 2 columns");
         pressFx(toggle);
         toggle.setOnClickListener(v -> {
@@ -236,8 +262,8 @@ public class LauncherActivity extends Activity {
         final View[] items = new View[Games.IDS.length];
         // favorites first, each group keeps the usual order
         java.util.List<Integer> order = new java.util.ArrayList<>();
-        for (int i = 0; i < Games.IDS.length; i++) if (isFavorite(i)) order.add(i);
-        for (int i = 0; i < Games.IDS.length; i++) if (!isFavorite(i)) order.add(i);
+        for (int i : savedOrder()) if (isFavorite(i)) order.add(i);
+        for (int i : savedOrder()) if (!isFavorite(i)) order.add(i);
         for (int i : order) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
@@ -265,6 +291,17 @@ public class LauncherActivity extends Activity {
             FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(grid ? 22 : 30), dp(grid ? 31 : 42), Gravity.TOP | Gravity.END);
             fp.rightMargin = dp(grid ? 8 : 14);
             wrap.addView(flag, fp);
+            if (isNew(i)) {
+                TextView band = text("NEW", grid ? 11 : 13, Color.WHITE);
+                band.setTypeface(null, android.graphics.Typeface.BOLD);
+                band.setPadding(dp(grid ? 8 : 12), dp(3), dp(grid ? 8 : 12), dp(3));
+                GradientDrawable bb = new GradientDrawable();
+                bb.setColor(Color.rgb(229, 57, 53));
+                bb.setCornerRadii(new float[]{dp(10), dp(10), 0, 0, dp(10), dp(10), 0, 0});
+                band.setBackground(bb);
+                FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                wrap.addView(band, np);
+            }
             items[i] = wrap;
         }
         final Runnable reflow = () -> {
@@ -321,8 +358,323 @@ public class LauncherActivity extends Activity {
                 imm.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
             }
         });
-        ScrollView sv = new ScrollView(this);
+        final ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
+        sv.addView(list);
+        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+        listSv = sv;
+        final int y = listY;
+        sv.post(() -> sv.scrollTo(0, y));
+    }
+
+    // order used until the user saves their own; comma-separated game ids
+    private static final String DEFAULT_ORDER = "totk,botw,lttp,loz,phantom_hourglass,zelda_ww,cyberpunk,tunic,hollow_knight,silksong,subnautica,subnautica_bz,subnautica_2,skyrim,zelda_la,zelda_eow,zelda_albw,zelda_taol,big_walk,mk_world,dredge,gta_1,gta_2,gta_3,gta_vc,gta_cw,gta_sa,gta_4,gta_5,gta_6,pragmata,luigis_mansion,luigis_mansion_2,luigis_mansion_3,sable,wow_forever,wow,pkm_rby";
+
+    private java.util.List<Integer> work;
+
+    // a game is "new" from the update that added it until the next update
+    private void updateNewGames() {
+        SharedPreferences sp = prefs();
+        String ver = appVersion();
+        java.util.List<String> ids = java.util.Arrays.asList(Games.IDS);
+        String knownRaw = sp.getString("known_games", null);
+        java.util.List<String> known = knownRaw == null ? new java.util.ArrayList<>(ids)
+            : java.util.Arrays.asList(knownRaw.split(","));
+        boolean setChanged = !known.containsAll(ids);
+        if (knownRaw != null && !ver.equals(sp.getString("games_version", "")) || setChanged) {
+            java.util.List<String> n = new java.util.ArrayList<>(ids);
+            n.removeAll(known);
+            sp.edit().putString("new_games", android.text.TextUtils.join(",", n)).apply();
+            String saved = sp.getString("game_order", null);
+            if (saved != null && !n.isEmpty()) {
+                // games added by an update go on top of an already saved order, newest first
+                java.util.List<String> o = new java.util.ArrayList<>(java.util.Arrays.asList(saved.split(",")));
+                o.removeAll(n);
+                java.util.List<String> top = new java.util.ArrayList<>(n);
+                java.util.Collections.reverse(top);
+                o.addAll(0, top);
+                sp.edit().putString("game_order", android.text.TextUtils.join(",", o)).apply();
+            }
+        }
+        sp.edit().putString("known_games", android.text.TextUtils.join(",", ids))
+            .putString("games_version", ver).apply();
+    }
+
+    private boolean isNew(int i) {
+        return java.util.Arrays.asList(prefs().getString("new_games", "").split(",")).contains(Games.IDS[i]);
+    }
+
+    private java.util.List<Integer> savedOrder() {
+        java.util.List<Integer> r = new java.util.ArrayList<>();
+        java.util.List<String> ids = java.util.Arrays.asList(Games.IDS);
+        for (String g : prefs().getString("game_order", DEFAULT_ORDER).split(",")) {
+            int i = ids.indexOf(g);
+            if (i >= 0 && !r.contains(i)) r.add(i);
+        }
+        // games the saved order doesn't know (added by an update) go to the top
+        java.util.List<Integer> fresh = new java.util.ArrayList<>();
+        for (int i = 0; i < Games.IDS.length; i++) if (!r.contains(i)) fresh.add(i);
+        java.util.Collections.reverse(fresh);
+        r.addAll(0, fresh);
+        return r;
+    }
+
+    private void saveOrder() {
+        java.util.List<String> l = new java.util.ArrayList<>();
+        for (int i : work) l.add(Games.IDS[i]);
+        prefs().edit().putString("game_order", android.text.TextUtils.join(",", l)).apply();
+    }
+
+    private void reorderBack() {
+        if (work == null || work.equals(savedOrder())) {
+            showSettings();
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Order not saved")
+            .setMessage("The new game order has not been saved.")
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Discard", (d, w) -> showSettings())
+            .setPositiveButton("Save", (d, w) -> {
+                saveOrder();
+                Toast.makeText(this, "Order saved", Toast.LENGTH_SHORT).show();
+                showSettings();
+            })
+            .show();
+    }
+
+    private View floppyView() {
+        return new View(this) {
+            @Override
+            protected void onDraw(android.graphics.Canvas c) {
+                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                float s = dp(22), x = (getWidth() - s) / 2, y = (getHeight() - s) / 2, u = s / 22f;
+                android.graphics.Path body = new android.graphics.Path();
+                body.moveTo(x + 2 * u, y);
+                body.lineTo(x + 17 * u, y);
+                body.lineTo(x + s, y + 5 * u);
+                body.lineTo(x + s, y + s - 2 * u);
+                body.quadTo(x + s, y + s, x + s - 2 * u, y + s);
+                body.lineTo(x + 2 * u, y + s);
+                body.quadTo(x, y + s, x, y + s - 2 * u);
+                body.lineTo(x, y + 2 * u);
+                body.quadTo(x, y, x + 2 * u, y);
+                p.setColor(Color.WHITE);
+                c.drawPath(body, p);
+                p.setColor(Color.rgb(20, 20, 24));
+                c.drawRect(x + 5 * u, y, x + 15 * u, y + 7 * u, p);
+                c.drawRect(x + 4 * u, y + 12 * u, x + 18 * u, y + s, p);
+                p.setColor(Color.WHITE);
+                c.drawRect(x + 11.5f * u, y + 1.5f * u, x + 13.5f * u, y + 5.5f * u, p);
+                c.drawRect(x + 6 * u, y + 14 * u, x + 16 * u, y + 15 * u, p);
+                c.drawRect(x + 6 * u, y + 17 * u, x + 16 * u, y + 18 * u, p);
+            }
+        };
+    }
+
+    // three bars, drawn on a dark rounded plate so it stays visible over any card image
+    private View handleView() {
+        return new View(this) {
+            @Override
+            protected void onDraw(android.graphics.Canvas c) {
+                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                float w = getWidth(), h = getHeight();
+                p.setColor(Color.argb(190, 0, 0, 0));
+                c.drawRoundRect(0, 0, w, h, dp(8), dp(8), p);
+                p.setColor(Color.WHITE);
+                float bw = w * 0.5f, bh = dp(3), gap = (h - 3 * bh) / 4;
+                for (int i = 0; i < 3; i++) {
+                    float t = gap + i * (bh + gap);
+                    c.drawRoundRect((w - bw) / 2, t, (w + bw) / 2, t + bh, dp(2), dp(2), p);
+                }
+            }
+        };
+    }
+
+    private float dragScreenY;
+    private boolean dragging;
+
+    private void autoScrollLoop(final ScrollView sv) {
+        if (!dragging) return;
+        int[] b = new int[2];
+        sv.getLocationOnScreen(b);
+        float sy = dragScreenY - b[1];
+        int edge = dp(100);
+        if (sy < edge) sv.scrollBy(0, -(int) (dp(4) + dp(14) * Math.min(1f, (edge - sy) / edge)));
+        else if (sy > sv.getHeight() - edge) sv.scrollBy(0, (int) (dp(4) + dp(14) * Math.min(1f, (sy - sv.getHeight() + edge) / edge)));
+        ui.postDelayed(() -> autoScrollLoop(sv), 16);
+    }
+
+    // drag a game by its handle (or long-press it) to its new place
+    private void showReorder(boolean fresh) {
+        current = -7;
+        if (fresh || work == null) work = savedOrder();
+        final boolean grid = prefs().getBoolean("grid_view", false);
+        LinearLayout root = page();
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, 0, 0, dp(8));
+        TextView back = text("\u2190", 30, Color.WHITE);
+        back.setPadding(dp(8), 0, dp(16), dp(8));
+        pressFx(back);
+        back.setOnClickListener(v -> reorderBack());
+        bar.addView(back, new LinearLayout.LayoutParams(-2, -2));
+        TextView title = text("Reorganise games", 22, Color.WHITE);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        View toggle = layoutToggle(grid);
+        toggle.setContentDescription(grid ? "Show 1 column" : "Show 2 columns");
+        pressFx(toggle);
+        toggle.setOnClickListener(v -> {
+            prefs().edit().putBoolean("grid_view", !grid).apply();
+            showReorder(false);
+        });
+        bar.addView(toggle, new LinearLayout.LayoutParams(dp(44), dp(36)));
+        View save = floppyView();
+        save.setContentDescription("Save order");
+        pressFx(save);
+        save.setOnClickListener(v -> {
+            saveOrder();
+            Toast.makeText(this, "Order saved", Toast.LENGTH_SHORT).show();
+        });
+        // long-press copies the current order, to paste it as the built-in default
+        save.setOnLongClickListener(v -> {
+            java.util.List<String> l = new java.util.ArrayList<>();
+            for (int i : work) l.add(Games.IDS[i]);
+            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(
+                android.content.ClipData.newPlainText("order", android.text.TextUtils.join(",", l)));
+            Toast.makeText(this, "Order copied", Toast.LENGTH_SHORT).show();
+            return true;
+        });
+        bar.addView(save, new LinearLayout.LayoutParams(dp(44), dp(36)));
+        root.addView(bar);
+        TextView hint = text("Hold the handle (\u2261) of a game and drag it", 13, Color.LTGRAY);
+        hint.setPadding(dp(4), 0, 0, dp(8));
+        root.addView(hint);
+
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        final View[] items = new View[Games.IDS.length];
+        final Runnable reflow = () -> {
+            for (View v : items) if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
+            list.removeAllViews();
+            LinearLayout row = null;
+            int n = 0;
+            for (int i : work) {
+                if (grid) {
+                    if (n % 2 == 0) {
+                        row = new LinearLayout(this);
+                        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                    }
+                    LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(0, -2, 1);
+                    gp.setMargins(dp(4), 0, dp(4), dp(8));
+                    row.addView(items[i], gp);
+                } else {
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                    lp.bottomMargin = dp(16);
+                    list.addView(items[i], lp);
+                }
+                n++;
+            }
+            if (grid && n % 2 == 1) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        };
+        for (int i = 0; i < Games.IDS.length; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.rgb(34, 34, 42));
+            bg.setCornerRadius(dp(10));
+            item.setBackground(bg);
+            item.setClipToOutline(true);
+            item.addView(card(i), new LinearLayout.LayoutParams(-1, -2));
+            TextView name = text(Games.NAMES[i], grid ? 13 : 18, Color.WHITE);
+            name.setPadding(dp(grid ? 8 : 14), dp(grid ? 6 : 10), dp(grid ? 8 : 14), dp(grid ? 8 : 12));
+            if (grid) { name.setMaxLines(2); name.setEllipsize(android.text.TextUtils.TruncateAt.END); }
+            item.addView(name);
+            final FrameLayout frame = new FrameLayout(this);
+            frame.addView(item, new FrameLayout.LayoutParams(-1, -2));
+            View handle = handleView();
+            handle.setContentDescription("Move");
+            FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(dp(grid ? 34 : 44), dp(grid ? 34 : 44), Gravity.TOP | Gravity.END);
+            hp.setMargins(0, dp(8), dp(8), 0);
+            frame.addView(handle, hp);
+            final Runnable begin = () -> {
+                dragging = true;
+                frame.startDragAndDrop(android.content.ClipData.newPlainText("game", Games.IDS[idx]),
+                    new View.DragShadowBuilder(frame), idx, 0);
+                autoScrollLoop(sv);
+            };
+            handle.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    begin.run();
+                    return true;
+                }
+                return false;
+            });
+            frame.setOnLongClickListener(v -> {
+                begin.run();
+                return true;
+            });
+            items[i] = frame;
+        }
+        reflow.run();
+        // one listener on the whole list: the finger position picks the game it is over,
+        // so rebuilding the rows while dragging cannot confuse per-card drag events
+        final int[] last = {-1};
+        final boolean[] settled = {true};
+        list.setOnDragListener((v, e) -> {
+            int from = e.getLocalState() instanceof Integer ? (Integer) e.getLocalState() : -1;
+            switch (e.getAction()) {
+                case android.view.DragEvent.ACTION_DRAG_STARTED:
+                    last[0] = -1;
+                    if (from >= 0) items[from].setAlpha(0.35f);
+                    return true;
+                case android.view.DragEvent.ACTION_DRAG_LOCATION: {
+                    int[] o = new int[2];
+                    v.getLocationOnScreen(o);
+                    float x = o[0] + e.getX(), y = o[1] + e.getY();
+                    dragScreenY = y;
+                    if (!settled[0]) return true;
+                    int over = -1;
+                    int[] a = new int[2];
+                    for (int i = 0; i < items.length && over < 0; i++) {
+                        items[i].getLocationOnScreen(a);
+                        if (x >= a[0] && x < a[0] + items[i].getWidth() && y >= a[1] && y < a[1] + items[i].getHeight()) over = i;
+                    }
+                    if (over < 0 || over == from) {
+                        last[0] = -1;
+                        return true;
+                    }
+                    if (over == last[0]) return true;
+                    last[0] = over;
+                    int to = work.indexOf(over);
+                    work.remove(Integer.valueOf(from));
+                    work.add(to, from);
+                    reflow.run();
+                    settled[0] = false;
+                    v.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                        @Override
+                        public void onGlobalLayout() {
+                            v.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                            settled[0] = true;
+                        }
+                    });
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    return true;
+                }
+                case android.view.DragEvent.ACTION_DRAG_ENDED:
+                    dragging = false;
+                    for (View it : items) it.setAlpha(1f);
+                    return true;
+                default:
+                    return true;
+            }
+        });
         sv.addView(list);
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -386,70 +738,34 @@ public class LauncherActivity extends Activity {
         pressFx(back);
         back.setOnClickListener(v -> showList());
         root.addView(back, new LinearLayout.LayoutParams(-2, -2));
-        TextView title = text("Settings", 24, Color.WHITE);
+        TextView title = text("(WIP) Settings", 24, Color.WHITE);
         title.setPadding(0, 0, 0, dp(16));
         root.addView(title);
-        Button upd = button("Updates and downloads");
-        upd.setOnClickListener(v -> showUpdatesDownloads());
+        Button upd = button("Updates");
+        upd.setOnClickListener(v -> showUpdates());
         root.addView(upd);
         Button dbs = button("Databases and saves");
         dbs.setOnClickListener(v -> showDatabases());
         root.addView(dbs);
-        setContentView(root);
+        Button reorder = button("Reorganise games");
+        reorder.setOnClickListener(v -> showReorder(true));
+        root.addView(reorder);
+        setContentView(scrolled(root));
     }
 
-    private void showUpdatesDownloads() {
-        current = -6;
-        LinearLayout root = page();
-        TextView back = text("\u2190", 30, Color.WHITE);
-        back.setPadding(dp(8), 0, dp(16), dp(8));
-        pressFx(back);
-        back.setOnClickListener(v -> showSettings());
-        root.addView(back, new LinearLayout.LayoutParams(-2, -2));
-        TextView title = text("Updates and downloads", 24, Color.WHITE);
-        title.setPadding(0, 0, 0, dp(16));
-        root.addView(title);
-        final TextView current = text("", 14, Color.LTGRAY);
-        current.setPadding(0, dp(8), 0, 0);
-        current.setText(serverText());
-        Button add = button("Add server url (to get maps)");
-        add.setOnClickListener(v -> {
-            final EditText in = new EditText(this);
-            in.setSingleLine();
-            in.setHint("https://example.com or 192.168.1.10:8080");
-            in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            new AlertDialog.Builder(this)
-                .setTitle("Add server url")
-                .setMessage("Web address or IP of a server hosting the maps. You can add several; each one is tried when downloading.")
-                .setView(in)
-                .setPositiveButton("Add", (d, w) -> {
-                    String u = normalizeUrl(in.getText().toString());
-                    if (u.isEmpty()) return;
-                    java.util.List<String> l = servers();
-                    if (l.contains(u)) {
-                        Toast.makeText(this, "Address already registered", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    l.add(u);
-                    saveServers(l);
-                    current.setText(serverText());
-                    Toast.makeText(this, "Server added", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-        });
-        Button addresses = button("Current address");
-        addresses.setOnClickListener(v -> showAddresses());
-        Button updates = button("Updates");
-        updates.setOnClickListener(v -> showUpdates());
-        Button links = button("Check for links");
-        links.setOnClickListener(v -> checkLinks(current));
-        root.addView(add);
-        root.addView(links);
-        root.addView(addresses);
-        root.addView(updates);
-        root.addView(current);
-        setContentView(root);
+    private String dbSizeText() {
+        long total = 0;
+        int n = 0;
+        for (String g : Games.IDS) {
+            File f = Games.dbFile(this, g);
+            if (f.exists()) {
+                total += f.length();
+                n++;
+            }
+        }
+        String size = total >= 1000000000L ? String.format(java.util.Locale.US, "%.2f GB", total / 1e9)
+            : String.format(java.util.Locale.US, "%.0f MB", total / 1e6);
+        return n == 0 ? "No database installed" : n + (n == 1 ? " database" : " databases") + " installed: " + size;
     }
 
     private void showDatabases() {
@@ -469,17 +785,22 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, dp(56));
         sp.topMargin = dp(24);
         saveAll.setLayoutParams(sp);
-        saveAll.setOnClickListener(v -> exportProgress(saveStatus));
+        saveAll.setOnClickListener(v -> { scope = null; exportProgress(saveStatus); });
         settingsStatus = saveStatus;
         Button loadAll = button("Load all maps progress (from zip)");
         loadAll.setOnClickListener(v -> {
+            scope = null;
             Intent in = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
             startActivityForResult(in, LOAD_ZIP);
         });
+        Button downloadAll = button("Download all missing databases");
+        downloadAll.setOnClickListener(v -> downloadMissing());
+        final TextView sizeInfo = text(dbSizeText(), 14, Color.LTGRAY);
+        sizeInfo.setPadding(dp(4), dp(24), 0, 0);
         Button deleteAll = button("Delete all databases");
         LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(-1, dp(56));
-        dp2.topMargin = dp(24);
+        dp2.topMargin = dp(6);
         deleteAll.setLayoutParams(dp2);
         deleteAll.setOnClickListener(v -> new AlertDialog.Builder(this)
             .setTitle("Delete all databases?")
@@ -490,11 +811,14 @@ public class LauncherActivity extends Activity {
                 int n = 0;
                 for (String g : Games.IDS) if (Games.dbFile(this, g).delete()) n++;
                 settingsStatus.setText(n + " database(s) deleted.");
+                sizeInfo.setText(dbSizeText());
             })
             .setNegativeButton("Cancel", null)
             .show());
         root.addView(saveAll);
         root.addView(loadAll);
+        root.addView(downloadAll);
+        root.addView(sizeInfo);
         root.addView(deleteAll);
         TextView danger = text("DANGER ZONE", 16, Color.rgb(255, 82, 82));
         danger.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -516,12 +840,64 @@ public class LauncherActivity extends Activity {
         root.addView(danger);
         root.addView(deleteSaves);
         root.addView(saveStatus);
-        setContentView(root);
+        setContentView(scrolled(root));
+        if (DownloadService.running && DownloadService.qTotal > 0) pollAll();
+    }
+
+    private java.util.List<String> downloadUrls() {
+        java.util.List<String> urls = new java.util.ArrayList<>();
+        for (String a : servers()) {
+            if (a.matches("(?i)^https?://.*")) urls.add(a);
+            else { urls.add("https://" + a); urls.add("http://" + a); }
+        }
+        return urls;
+    }
+
+    // downloads every game whose database is not installed yet, one after the other
+    private void downloadMissing() {
+        if (DownloadService.running) {
+            Toast.makeText(this, "A download is already running", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.util.List<String> urls = downloadUrls();
+        if (urls.isEmpty()) {
+            Toast.makeText(this, "No address set - add a server url in Updates and downloads", Toast.LENGTH_LONG).show();
+            return;
+        }
+        java.util.ArrayList<String> missing = new java.util.ArrayList<>();
+        for (String g : Games.IDS) if (!Games.isDatabase(Games.dbFile(this, g))) missing.add(g);
+        if (missing.isEmpty()) {
+            Toast.makeText(this, "All databases are already installed", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ifWifiOrConfirm(() -> {
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7);
+            }
+            DownloadService.startQueue(this, missing, new java.util.ArrayList<>(urls));
+            settingsStatus.setText(DownloadService.text);
+            pollAll();
+        }, missing, urls);
+    }
+
+    private void pollAll() {
+        if (current != -5) return;
+        if (DownloadService.running) {
+            settingsStatus.setText(DownloadService.text);
+            ui.postDelayed(this::pollAll, 500);
+        } else if (DownloadService.ended) {
+            DownloadService.ended = false;
+            String err = DownloadService.error;
+            showDatabases();
+            settingsStatus.setText(err != null ? err : "All missing databases downloaded.");
+        }
     }
 
     // Progress lives in the map WebView's localStorage (origin https://maps.local),
     // so a headless WebView on the same origin is used to read it.
     private void exportProgress(final TextView out) {
+        zipName = scope == null ? "hyrule-maps-progress.zip" : scope[0] + "-progress.json";
         out.setText("Collecting progress...");
         final WebView w = new WebView(this);
         w.getSettings().setJavaScriptEnabled(true);
@@ -540,12 +916,14 @@ public class LauncherActivity extends Activity {
                     (ValueCallback<String>) val -> {
                         try {
                             String json = (String) new JSONTokener(val).nextValue();
-                            pendingZip = buildZip(new JSONObject(json));
+                            JSONObject st = new JSONObject(json);
+                            pendingZip = scope == null ? buildZip(st, Games.IDS)
+                                : buildDoc(st, scope[0]).toString(2).getBytes("UTF-8");
                             w.destroy();
                             out.setText("");
                             Intent in = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                                .putExtra(Intent.EXTRA_TITLE, "hyrule-maps-progress.zip");
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType(scope == null ? "application/zip" : "application/json")
+                                .putExtra(Intent.EXTRA_TITLE, zipName);
                             startActivityForResult(in, SAVE_ZIP);
                         } catch (Exception e) {
                             w.destroy();
@@ -557,42 +935,58 @@ public class LauncherActivity extends Activity {
         w.loadUrl("https://maps.local/_storage.html");
     }
 
+    private void collect(String g, JSONObject src, Map<String, String> toStore, StringBuilder summary) throws Exception {
+        JSONArray found = src.getJSONArray("found");
+        if (src.has("visible")) toStore.put(g + ".visible.v1", src.getJSONArray("visible").toString());
+        if (src.has("show_dlc")) toStore.put(g + ".showdlc.v1", src.getBoolean("show_dlc") ? "1" : "0");
+        JSONObject o = new JSONObject();
+        for (int i = 0; i < found.length(); i++) o.put(String.valueOf(found.get(i)), 1);
+        toStore.put(g + ".found.v1", o.toString());
+        summary.append("\n").append(Games.NAMES[java.util.Arrays.asList(Games.IDS).indexOf(g)])
+            .append(": ").append(found.length()).append(" found")
+            .append(src.has("visible") ? ", filters" : "");
+    }
+
     private void importProgress(Uri uri) {
         final Map<String, String> toStore = new LinkedHashMap<>();
         final StringBuilder summary = new StringBuilder();
-        try (ZipInputStream z = new ZipInputStream(getContentResolver().openInputStream(uri))) {
-            ZipEntry e;
-            while ((e = z.getNextEntry()) != null) {
-                String name = e.getName();
-                for (String g : Games.IDS) {
-                    if (!name.equals(g + "-progress.json")) continue;
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = z.read(buf)) > 0) bos.write(buf, 0, n);
-                    JSONObject src = new JSONObject(bos.toString("UTF-8"));
-                    JSONArray found = src.getJSONArray("found");
-                    if (src.has("visible")) toStore.put(g + ".visible.v1", src.getJSONArray("visible").toString());
-                    if (src.has("show_dlc")) toStore.put(g + ".showdlc.v1", src.getBoolean("show_dlc") ? "1" : "0");
-                    JSONObject o = new JSONObject();
-                    for (int i = 0; i < found.length(); i++) o.put(String.valueOf(found.get(i)), 1);
-                    toStore.put(g + ".found.v1", o.toString());
-                    summary.append("\n").append(Games.NAMES[java.util.Arrays.asList(Games.IDS).indexOf(g)])
-                        .append(": ").append(found.length()).append(" found")
-                        .append(src.has("visible") ? ", filters" : "");
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) all.write(buf, 0, n);
+            byte[] data = all.toByteArray();
+            if (data.length > 1 && data[0] == 'P' && data[1] == 'K') {
+                try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(data))) {
+                    ZipEntry e;
+                    while ((e = z.getNextEntry()) != null) {
+                        for (String g : scope == null ? Games.IDS : scope) {
+                            if (!e.getName().equals(g + "-progress.json")) continue;
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            int m;
+                            while ((m = z.read(buf)) > 0) bos.write(buf, 0, m);
+                            collect(g, new JSONObject(bos.toString("UTF-8")), toStore, summary);
+                        }
+                    }
                 }
+            } else {
+                JSONObject src = new JSONObject(new String(data, "UTF-8"));
+                String g = scope != null ? scope[0] : src.optString("game", "");
+                if (!java.util.Arrays.asList(Games.IDS).contains(g))
+                    throw new Exception("unknown game in file");
+                collect(g, src, toStore, summary);
             }
         } catch (Exception ex) {
-            settingsStatus.setText("Import failed: not a valid progress zip (" + ex.getMessage() + ")");
+            settingsStatus.setText("Import failed: not a valid progress file (" + ex.getMessage() + ")");
             return;
         }
         if (toStore.isEmpty()) {
-            settingsStatus.setText("Import failed: no progress files found in this zip.");
+            settingsStatus.setText("Import failed: no progress found in this file.");
             return;
         }
         new AlertDialog.Builder(this)
             .setTitle("Replace progress?")
-            .setMessage("The progress of these maps will be replaced by the one in the zip:" + summary)
+            .setMessage("The progress of these maps will be replaced by the one in the file:" + summary)
             .setPositiveButton("Replace", (d, w) -> applyProgress(toStore))
             .setNegativeButton("Cancel", null)
             .show();
@@ -655,26 +1049,32 @@ public class LauncherActivity extends Activity {
         w.loadUrl("https://maps.local/_storage.html");
     }
 
-    private byte[] buildZip(JSONObject storage) throws Exception {
+    private JSONObject buildDoc(JSONObject storage, String g) throws Exception {
+        JSONArray found = new JSONArray();
+        String raw = storage.optString(g + ".found.v1", "");
+        if (!raw.isEmpty()) {
+            JSONObject o = new JSONObject(raw);
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) found.put(it.next());
+        }
+        JSONObject doc = new JSONObject();
+        doc.put("version", 1);
+        doc.put("exported_at", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",
+            java.util.Locale.US).format(new java.util.Date()));
+        doc.put("found", found);
+        String vis = storage.optString(g + ".visible.v1", "");
+        if (!vis.isEmpty()) doc.put("visible", new JSONArray(vis));
+        String dlc = storage.optString(g + ".showdlc.v1", "");
+        if (!dlc.isEmpty()) doc.put("show_dlc", dlc.equals("1"));
+        doc.put("game", g);
+        return doc;
+    }
+
+    private byte[] buildZip(JSONObject storage, String[] games) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ZipOutputStream z = new ZipOutputStream(bos)) {
-            for (String g : Games.IDS) {
-                JSONArray found = new JSONArray();
-                String raw = storage.optString(g + ".found.v1", "");
-                if (!raw.isEmpty()) {
-                    JSONObject o = new JSONObject(raw);
-                    java.util.Iterator<String> it = o.keys();
-                    while (it.hasNext()) found.put(it.next());
-                }
-                JSONObject doc = new JSONObject();
-                doc.put("version", 1);
-                doc.put("exported_at", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",
-                    java.util.Locale.US).format(new java.util.Date()));
-                doc.put("found", found);
-                String vis = storage.optString(g + ".visible.v1", "");
-                if (!vis.isEmpty()) doc.put("visible", new JSONArray(vis));
-                String dlc = storage.optString(g + ".showdlc.v1", "");
-                if (!dlc.isEmpty()) doc.put("show_dlc", dlc.equals("1"));
+            for (String g : games) {
+                JSONObject doc = buildDoc(storage, g);
                 z.putNextEntry(new ZipEntry(g + "-progress.json"));
                 z.write(doc.toString(2).getBytes("UTF-8"));
                 z.closeEntry();
@@ -705,58 +1105,6 @@ public class LauncherActivity extends Activity {
         prefs().edit().putString("server_urls", android.text.TextUtils.join("\n", l)).remove("server_url").apply();
     }
 
-    // fetches database_links.json from the root of the configured repo; the file lists more server addresses
-    // (quoted strings, possibly inside {} or []) and an empty file adds nothing
-    private void checkLinks(final TextView label) {
-        final String slug = repoSlug();
-        if (slug == null) {
-            Toast.makeText(this, "No valid repo link set - use Updates > Repo link first", Toast.LENGTH_LONG).show();
-            return;
-        }
-        Toast.makeText(this, "Checking for links...", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            java.util.List<String> found = new java.util.ArrayList<>();
-            boolean reached = false;
-            for (String branch : new String[]{"HEAD", "main", "master"}) {
-                try {
-                    HttpURLConnection c = (HttpURLConnection) new URL("https://raw.githubusercontent.com/" + slug + "/" + branch + "/database_links.json").openConnection();
-                    c.setConnectTimeout(8000);
-                    c.setReadTimeout(8000);
-                    if (c.getResponseCode() != 200) continue;
-                    reached = true;
-                    ByteArrayOutputStream o = new ByteArrayOutputStream();
-                    try (InputStream in = c.getInputStream()) {
-                        byte[] buf = new byte[4096];
-                        int n;
-                        while ((n = in.read(buf)) > 0 && o.size() < 1 << 20) o.write(buf, 0, n);
-                    }
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"([^\"]+)\"").matcher(o.toString("UTF-8"));
-                    while (m.find()) {
-                        String u = normalizeUrl(m.group(1));
-                        if (!u.isEmpty() && !found.contains(u)) found.add(u);
-                    }
-                    break;
-                } catch (Exception ignored) {
-                }
-            }
-            java.util.List<String> cur = servers();
-            int added = 0;
-            for (String u : found) {
-                if (!cur.contains(u)) {
-                    cur.add(u);
-                    added++;
-                }
-            }
-            if (added > 0) saveServers(cur);
-            final int n = added;
-            final boolean ok = reached;
-            runOnUiThread(() -> {
-                label.setText(serverText());
-                Toast.makeText(this, !ok ? "Could not reach database_links.json in the repo" : n == 0 ? "No new links" : n + (n == 1 ? " link added" : " links added"), Toast.LENGTH_LONG).show();
-            });
-        }).start();
-    }
-
     private String serverText() {
         int n = servers().size();
         return n == 0 ? "No server set" : n + (n == 1 ? " server registered" : " servers registered");
@@ -768,7 +1116,7 @@ public class LauncherActivity extends Activity {
     private ProgressBar updProgress;
 
     private String repoSlug() {
-        return UpdateChecker.slug(prefs().getString("update_repo", ""));
+        return UpdateChecker.slug(prefs().getString("update_repo", UpdateChecker.DEFAULT_REPO));
     }
 
     private void showUpdates() {
@@ -777,14 +1125,14 @@ public class LauncherActivity extends Activity {
         TextView back = text("\u2190", 30, Color.WHITE);
         back.setPadding(dp(8), 0, dp(16), dp(8));
         pressFx(back);
-        back.setOnClickListener(v -> showUpdatesDownloads());
+        back.setOnClickListener(v -> showSettings());
         root.addView(back, new LinearLayout.LayoutParams(-2, -2));
         TextView title = text("Updates", 24, Color.WHITE);
         title.setPadding(0, 0, 0, dp(16));
         root.addView(title);
         final TextView info = text("", 14, Color.LTGRAY);
         info.setPadding(0, dp(8), 0, dp(8));
-        String r = prefs().getString("update_repo", "");
+        String r = prefs().getString("update_repo", UpdateChecker.DEFAULT_REPO);
         info.setText("Installed version: " + appVersion() + "\nRepository: " + (r.isEmpty() ? "none set" : r));
         Button repo = button("Repo link");
         repo.setOnClickListener(v -> {
@@ -792,7 +1140,7 @@ public class LauncherActivity extends Activity {
             in.setSingleLine();
             in.setHint("https://github.com/owner/repo");
             in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            String cur = prefs().getString("update_repo", "");
+            String cur = prefs().getString("update_repo", UpdateChecker.DEFAULT_REPO);
             in.setText(cur);
             in.setSelection(cur.length());
             new AlertDialog.Builder(this)
@@ -818,7 +1166,7 @@ public class LauncherActivity extends Activity {
         final android.widget.CheckBox auto = new android.widget.CheckBox(this);
         auto.setText("Check for updates every hour");
         auto.setTextColor(Color.WHITE);
-        auto.setChecked(prefs().getBoolean("auto_update", false));
+        auto.setChecked(prefs().getBoolean("auto_update", true));
         auto.setOnCheckedChangeListener((v, on) -> {
             prefs().edit().putBoolean("auto_update", on).apply();
             if (on && repoSlug() == null) Toast.makeText(this, "Set a repo link first", Toast.LENGTH_SHORT).show();
@@ -834,7 +1182,7 @@ public class LauncherActivity extends Activity {
         root.addView(auto);
         root.addView(updStatus);
         root.addView(updProgress, new LinearLayout.LayoutParams(-1, -2));
-        setContentView(root);
+        setContentView(scrolled(root));
     }
 
     private String appVersion() {
@@ -849,13 +1197,15 @@ public class LauncherActivity extends Activity {
         if (checking) return;
         final String slug = repoSlug();
         if (slug == null) {
-            updStatus.setText(prefs().getString("update_repo", "").isEmpty() ? "No repo link set - use \"Repo link\" first." : "The repo link is not a valid GitHub repository.");
+            updStatus.setText(prefs().getString("update_repo", UpdateChecker.DEFAULT_REPO).isEmpty() ? "No repo link set - use \"Repo link\" first." : "The repo link is not a valid GitHub repository.");
             return;
         }
         checking = true;
         updStatus.setText("Checking for updates...");
         new Thread(() -> {
             try {
+                final int added = UpdateChecker.fetchLinks(prefs(), slug);
+                if (added > 0) runOnUiThread(() -> Toast.makeText(this, added + (added == 1 ? " new link added" : " new links added"), Toast.LENGTH_LONG).show());
                 HttpURLConnection c = (HttpURLConnection) new URL("https://api.github.com/repos/" + slug + "/releases/latest").openConnection();
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(15000);
@@ -955,7 +1305,7 @@ public class LauncherActivity extends Activity {
         TextView back = text("\u2190", 30, Color.WHITE);
         back.setPadding(dp(8), 0, dp(16), dp(8));
         pressFx(back);
-        back.setOnClickListener(v -> showUpdatesDownloads());
+        back.setOnClickListener(v -> showSettings());
         root.addView(back, new LinearLayout.LayoutParams(-2, -2));
         TextView title = text("Current address", 24, Color.WHITE);
         title.setPadding(0, 0, 0, dp(16));
@@ -1098,7 +1448,10 @@ public class LauncherActivity extends Activity {
             .setTitle("Cancel download?")
             .setMessage("The partially downloaded data will be deleted.")
             .setPositiveButton("Cancel download", (d, w) -> {
-                if (DownloadService.running) {
+                if (DownloadService.running && !Games.IDS[idx].equals(DownloadService.game)) {
+                    DownloadService.unqueue(Games.IDS[idx]);
+                    finishDownload(idx, null);
+                } else if (DownloadService.running) {
                     DownloadService.cancelReq = true;
                     cancelBtn.setEnabled(false);
                     pauseBtn.setEnabled(false);
@@ -1118,6 +1471,23 @@ public class LauncherActivity extends Activity {
         root.addView(downloadBtn);
         root.addView(selectBtn);
         root.addView(deleteBtn);
+        section(root, "SAVE", Color.LTGRAY, true);
+        Button exportBtn = button("\u2913  Export save");
+        exportBtn.setOnClickListener(v -> {
+            scope = new String[]{Games.IDS[idx]};
+            settingsStatus = status;
+            exportProgress(status);
+        });
+        Button importBtn = button("\u2912  Import save");
+        importBtn.setOnClickListener(v -> {
+            scope = new String[]{Games.IDS[idx]};
+            settingsStatus = status;
+            Intent in = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            startActivityForResult(in, LOAD_ZIP);
+        });
+        root.addView(exportBtn);
+        root.addView(importBtn);
         section(root, "DANGER ZONE", Color.rgb(255, 82, 82), true);
         Button saveBtn = button("Delete save");
         saveBtn.setTextColor(Color.rgb(255, 82, 82));
@@ -1134,7 +1504,7 @@ public class LauncherActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .show());
         root.addView(saveBtn);
-        setContentView(root);
+        setContentView(scrolled(root));
         refresh();
         poll(idx);
     }
@@ -1157,26 +1527,36 @@ public class LauncherActivity extends Activity {
     // Squeeze while pressed, springy release; the click is fired after the animation so it stays visible
     private void pressFx(View v) {
         final boolean[] inside = {false};
+        final Runnable longPress = () -> {
+            if (!inside[0]) return;
+            inside[0] = false;
+            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).start();
+            v.performLongClick();
+        };
         v.setOnTouchListener((view, e) -> {
             switch (e.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
                     inside[0] = true;
+                    if (view.hasOnLongClickListeners()) view.postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout());
                     view.animate().scaleX(0.90f).scaleY(0.90f).alpha(0.7f).setDuration(90)
                         .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                     return true;
                 case android.view.MotionEvent.ACTION_MOVE:
                     if (inside[0] && (e.getX() < 0 || e.getY() < 0 || e.getX() > view.getWidth() || e.getY() > view.getHeight())) {
                         inside[0] = false;
+                        view.removeCallbacks(longPress);
                         view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).start();
                     }
                     return true;
                 case android.view.MotionEvent.ACTION_UP:
+                    view.removeCallbacks(longPress);
                     view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220)
                         .setInterpolator(new android.view.animation.OvershootInterpolator(2.5f)).start();
                     if (inside[0]) view.postDelayed(view::performClick, 110);
                     inside[0] = false;
                     return true;
                 case android.view.MotionEvent.ACTION_CANCEL:
+                    view.removeCallbacks(longPress);
                     inside[0] = false;
                     view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).start();
                     return true;
@@ -1210,7 +1590,47 @@ public class LauncherActivity extends Activity {
         startDownload(idx);
     }
 
+    // wifi/ethernet goes straight through; on a metered (cellular) network the user must confirm
+    private void ifWifiOrConfirm(final Runnable go, final java.util.List<String> games, final java.util.List<String> urls) {
+        boolean cellular = false;
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.Network n = cm.getActiveNetwork();
+            android.net.NetworkCapabilities nc = n == null ? null : cm.getNetworkCapabilities(n);
+            cellular = nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                && !nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                && !nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET);
+        } catch (Exception ignored) {
+        }
+        if (!cellular) { go.run(); return; }
+        new Thread(() -> {
+            long total = 0;
+            boolean known = true;
+            for (String g : games) {
+                long sz = DownloadService.remoteSize(urls, g);
+                if (sz > 0) total += sz; else known = false;
+            }
+            final String size = total <= 0 ? "unknown"
+                : (known ? "" : "at least ") + (total >= 1000000000L ? String.format(java.util.Locale.US, "%.2f GB", total / 1e9) : (total / 1000000) + " MB");
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                .setTitle("Cellular network")
+                .setMessage("You are on a cellular network. Databases can be large, so it is better to switch to a Wi-Fi network instead.\n\nDownload size: " + size)
+                .setPositiveButton("Proceed anyway", (d, w) -> go.run())
+                .setNegativeButton("Cancel", null)
+                .show());
+        }).start();
+    }
+
     private void startDownload(final int idx) {
+        final java.util.List<String> urls = new java.util.ArrayList<>();
+        for (String a : servers()) {
+            if (a.matches("(?i)^https?://.*")) urls.add(a);
+            else { urls.add("https://" + a); urls.add("http://" + a); }
+        }
+        ifWifiOrConfirm(() -> startDownloadNow(idx), java.util.Collections.singletonList(Games.IDS[idx]), urls);
+    }
+
+    private void startDownloadNow(final int idx) {
         final java.util.List<String> urls = new java.util.ArrayList<>();
         for (String a : servers()) {
             if (a.matches("(?i)^https?://.*")) urls.add(a);
@@ -1237,7 +1657,23 @@ public class LauncherActivity extends Activity {
 
     // mirrors the background download in the game page; also used to catch up after returning to the app
     private void poll(final int idx) {
-        if (current != idx || !Games.IDS[idx].equals(DownloadService.game)) return;
+        if (current != idx) return;
+        if (!Games.IDS[idx].equals(DownloadService.game)) {
+            if (DownloadService.running && DownloadService.isQueued(Games.IDS[idx])) {
+                // another game is downloading; this one starts when it ends
+                busy = true;
+                setButtons(false);
+                progress.setVisibility(View.GONE);
+                status.setText("Queued - starts after the current download (" + DownloadService.text + ")");
+                pauseBtn.setVisibility(View.GONE);
+                cancelBtn.setEnabled(true);
+                cancelBtn.setVisibility(View.VISIBLE);
+                ui.postDelayed(() -> poll(idx), 700);
+            } else if (busy) {
+                finishDownload(idx, Games.isDatabase(Games.dbFile(this, Games.IDS[idx])) ? null : "Download did not complete.");
+            }
+            return;
+        }
         if (DownloadService.running) {
             busy = true;
             setButtons(false);

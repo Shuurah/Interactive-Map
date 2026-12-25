@@ -4,9 +4,9 @@ import android.content.Context;
 import java.io.File;
 
 final class Games {
-    static final String[] IDS = {"totk", "botw", "lttp", "loz", "cyberpunk", "tunic", "hollow_knight", "silksong", "subnautica", "subnautica_bz", "phantom_hourglass", "skyrim", "zelda_la", "zelda_eow", "zelda_ww", "zelda_albw", "zelda_taol", "big_walk", "mk_world", "dredge", "luigis_mansion", "gta_sa", "gta_vc", "gta_3", "pkm_rby", "gta_1", "gta_2", "gta_4", "gta_cw", "gta_5", "gta_6", "pragmata", "subnautica_2", "luigis_mansion_3", "luigis_mansion_2", "sable", "wow_forever", "wow"};
+    static final String[] IDS = {"totk", "botw", "lttp", "loz", "cyberpunk", "tunic", "hollow_knight", "silksong", "subnautica", "subnautica_bz", "phantom_hourglass", "skyrim", "zelda_la", "zelda_eow", "zelda_ww", "zelda_albw", "zelda_taol", "big_walk", "mk_world", "dredge", "luigis_mansion", "gta_sa", "gta_vc", "gta_3", "pkm_rby", "gta_1", "gta_2", "gta_4", "gta_cw", "gta_5", "gta_6", "pragmata", "subnautica_2", "luigis_mansion_3", "luigis_mansion_2", "sable", "wow_forever", "wow", "pokopia", "slime_rancher_2", "elden_ring_nightreign", "pokemon_legend_z_a", "clair_obscur_exp_33", "donkey_kong_bananza", "satisfactory", "palworld", "hogwarts_legacy", "slime_rancher", "zelda_oot_remake", "phantom_blade_zero", "ff_resonance", "castelvania_belmonts_curses", "pkm_legend_arceus", "pkm_scarlet_violet", "pkm_fire_red_leaf_green", "kingdom_heart_3", "control_resonant", "silent_hill_townfall", "the_blood_of_dawnwalker", "mortal_shell_2", "onimusha_way_of_the_sword", "croc_legend_of_gobbos", "beast_of_reincarnation", "assassins_creed_black_flag_resynced", "007_first_light", "metal_gear_solid_peace_walker", "forza_horizon_6", "mina_the_hollower", "metal_gear_solid_5", "the_adventures_of_elliot", "goat_simulator_3", "crimson_desert"};
     static final String[] NAMES = {
-        "The Legend of Zelda: Tears of the Kingdom", "The Legend of Zelda: Breath of the Wild", "The Legend of Zelda: A Link to the Past", "The Legend of Zelda", "Cyberpunk 2077", "TUNIC", "Hollow Knight", "Hollow Knight: Silksong", "Subnautica", "Subnautica: Below Zero", "The Legend of Zelda: Phantom Hourglass", "Skyrim", "The Legend of Zelda: Link's Awakening", "The Legend of Zelda: Echoes of Wisdom", "The Legend of Zelda: The Wind Waker", "The Legend of Zelda: A Link Between Worlds", "Zelda II: The Adventure of Link", "Big Walk", "Mario Kart World", "DREDGE", "Luigi's Mansion", "Grand Theft Auto: San Andreas", "Grand Theft Auto: Vice City", "Grand Theft Auto III", "Pokémon Red, Blue & Yellow", "Grand Theft Auto", "Grand Theft Auto 2", "Grand Theft Auto IV", "GTA: Chinatown Wars", "Grand Theft Auto V", "Grand Theft Auto VI", "Pragmata", "Subnautica 2", "Luigi's Mansion 3", "Luigi's Mansion 2", "Sable", "World of Warcraft Forever", "World of Warcraft"};
+        "The Legend of Zelda: Tears of the Kingdom", "The Legend of Zelda: Breath of the Wild", "The Legend of Zelda: A Link to the Past", "The Legend of Zelda", "Cyberpunk 2077", "TUNIC", "Hollow Knight", "Hollow Knight: Silksong", "Subnautica", "Subnautica: Below Zero", "The Legend of Zelda: Phantom Hourglass", "Skyrim", "The Legend of Zelda: Link's Awakening", "The Legend of Zelda: Echoes of Wisdom", "The Legend of Zelda: The Wind Waker", "The Legend of Zelda: A Link Between Worlds", "Zelda II: The Adventure of Link", "Big Walk", "Mario Kart World", "DREDGE", "Luigi's Mansion", "Grand Theft Auto: San Andreas", "Grand Theft Auto: Vice City", "Grand Theft Auto III", "Pokémon Red, Blue & Yellow", "Grand Theft Auto", "Grand Theft Auto 2", "Grand Theft Auto IV", "GTA: Chinatown Wars", "Grand Theft Auto V", "Grand Theft Auto VI", "Pragmata", "Subnautica 2", "Luigi's Mansion 3", "Luigi's Mansion 2", "Sable", "World of Warcraft Forever", "World of Warcraft", "Pokémon Pokopia", "Slime Rancher 2", "Elden Ring Nightreign", "Pokémon Legends: Z-A", "Clair Obscur: Expedition 33", "Donkey Kong Bananza", "Satisfactory", "Palworld", "Hogwarts Legacy", "Slime Rancher", "Zelda: Ocarina of Time (Switch 2 Remake)", "Phantom Blade Zero", "Final Fantasy Resonance", "Castlevania: Belmont's Curse", "Pokémon Legends: Arceus", "Pokémon Scarlet & Violet", "Pokémon FireRed/LeafGreen", "Kingdom Hearts III", "CONTROL Resonant", "SILENT HILL: Townfall", "The Blood of Dawnwalker", "Mortal Shell II", "Onimusha: Way of the Sword", "Croc: The Legend of the Gobbos", "Beast of Reincarnation", "Assassin's Creed Black Flag Resynced", "007 First Light", "Metal Gear Solid: Peace Walker", "Forza Horizon 6", "Mina the Hollower", "Metal Gear Solid V: The Phantom Pain", "The Adventures of Elliot", "Goat Simulator 3", "Crimson Desert"};
 
     // A real map db is a SQLite file; a failed download is often a small HTML page.
     static boolean isDatabase(File f) {
@@ -50,7 +50,14 @@ final class Games {
     }
 
     static File dbFile(Context c, String game) {
-        return new File(c.getExternalFilesDir(null), game + ".db");
+        File dir = c.getExternalFilesDir(null);
+        // ENOTDIR: the folder path may exist as a plain file; remove it and recreate the folder
+        if (dir != null && !dir.isDirectory()) {
+            if (dir.exists()) dir.delete();
+            dir.mkdirs();
+        }
+        if (dir == null || !dir.isDirectory()) dir = c.getFilesDir();
+        return new File(dir, game + ".db");
     }
 
     private static String norm(String s) {

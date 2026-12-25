@@ -30,12 +30,65 @@ public class DownloadService extends Service {
     // paused keeps the .part file so the download can continue with a range request
     static volatile boolean paused, pauseReq, cancelReq;
 
+    // "download all missing" runs the games one after the other inside the same service
+    static final ArrayList<String> queue = new ArrayList<>();
+    static final ArrayList<String> failed = new ArrayList<>();
+    static volatile int qDone, qTotal;
+    static volatile String qPrefix = "";
+    private static volatile ArrayList<String> qUrls;
+    private static volatile String lastErr = "";
+
     private static volatile boolean started;
     private static final String CHANNEL = "download";
     private static final int ID = 1;
 
-    static void start(Context c, String game, ArrayList<String> urls) {
-        if (running) return;
+    static synchronized boolean isQueued(String g) {
+        return queue.contains(g);
+    }
+
+    static synchronized void unqueue(String g) {
+        if (!queue.remove(g)) return;
+        qTotal--;
+        if (queue.isEmpty() && qDone == 0) {
+            qTotal = 0;
+            qPrefix = "";
+        } else qPrefix = "(" + (qDone + 1) + "/" + qTotal + ") ";
+    }
+
+    static void startQueue(Context c, ArrayList<String> games, ArrayList<String> urls) {
+        if (running || games.isEmpty()) return;
+        queue.clear();
+        queue.addAll(games.subList(1, games.size()));
+        failed.clear();
+        qDone = 0;
+        qTotal = games.size();
+        qPrefix = "(1/" + qTotal + ") ";
+        qUrls = urls;
+        begin(c, games.get(0), urls);
+    }
+
+    // a download requested while another one runs waits in the queue and starts when the current one ends
+    static synchronized void start(Context c, String game, ArrayList<String> urls) {
+        if (running) {
+            if (game.equals(DownloadService.game) || queue.contains(game)) return;
+            if (qTotal == 0) {
+                failed.clear();
+                qDone = 0;
+                qTotal = 1;
+                qUrls = urls;
+            }
+            queue.add(game);
+            qTotal++;
+            qPrefix = "(" + (qDone + 1) + "/" + qTotal + ") ";
+            return;
+        }
+        queue.clear();
+        qTotal = 0;
+        qPrefix = "";
+        begin(c, game, urls);
+    }
+
+    private static void begin(Context c, String game, ArrayList<String> urls) {
         // set now so the launcher can poll right away, before onStartCommand runs
         boolean resume = paused && game.equals(DownloadService.game);
         DownloadService.game = game;
@@ -46,7 +99,7 @@ public class DownloadService extends Service {
         paused = false;
         pauseReq = false;
         cancelReq = false;
-        text = resume ? "Resuming..." : "Connecting...";
+        text = qPrefix + (resume ? "Resuming..." : "Connecting...");
         ended = false;
         error = null;
         running = true;
@@ -116,6 +169,24 @@ public class DownloadService extends Service {
         ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(ID, n);
     }
 
+    // size of a game's database on the first server that answers, or -1
+    static long remoteSize(java.util.List<String> urls, String g) {
+        for (String server : urls) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(server + "/" + g + ".db").openConnection();
+                c.setRequestMethod("HEAD");
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                if (c.getResponseCode() == 200 && c.getContentLengthLong() > 0) return c.getContentLengthLong();
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        return -1;
+    }
+
     private void run(String g, ArrayList<String> urls, boolean resume) {
         PowerManager.WakeLock wl = ((PowerManager) getSystemService(POWER_SERVICE))
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "interactivemap:download");
@@ -125,12 +196,13 @@ public class DownloadService extends Service {
         boolean ok = false, pausedNow = false;
         if (!resume) tmp.delete();
         int tried = 0;
+        lastErr = "";
         for (String server : urls) {
             tried++;
             String url = server + "/" + g + ".db";
             HttpURLConnection c = null;
             try {
-                text = "Connecting... (" + tried + "/" + urls.size() + ")";
+                text = qPrefix + "Connecting... (" + tried + "/" + urls.size() + ")";
                 long from = resume && tmp.exists() ? tmp.length() : 0;
                 done = from;
                 total = 0;
@@ -165,7 +237,7 @@ public class DownloadService extends Service {
                         long now = System.currentTimeMillis();
                         double speed = (n - n0) / 1e6 / Math.max(0.5, (now - t0) / 1000.0);
                         String eta = total > 0 && speed > 0 ? " - " + fmtEta((long) ((total - n) / 1e6 / speed)) + " left" : "";
-                        text = "Downloading... " + n / 1000000 + (total > 0 ? " / " + total / 1000000 : "") + " MB ("
+                        text = qPrefix + "Downloading... " + n / 1000000 + (total > 0 ? " / " + total / 1000000 : "") + " MB ("
                             + String.format(java.util.Locale.US, "%.1f", speed) + " MB/s" + eta + ")";
                         if (now - lastNotif > 1000) {
                             lastNotif = now;
@@ -187,6 +259,7 @@ public class DownloadService extends Service {
                 ok = true;
                 break;
             } catch (Exception e) {
+                lastErr = e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 tmp.delete();
             } finally {
                 if (c != null) c.disconnect();
@@ -194,6 +267,9 @@ public class DownloadService extends Service {
         }
         wl.release();
         if (!ok && cancelReq) {
+            queue.clear();
+            qTotal = 0;
+            qPrefix = "";
             tmp.delete();
             paused = false;
             error = null;
@@ -206,6 +282,9 @@ public class DownloadService extends Service {
             return;
         }
         if (pausedNow) {
+            queue.clear();
+            qTotal = 0;
+            qPrefix = "";
             paused = true;
             text = "Paused at " + done / 1000000 + (total > 0 ? " / " + total / 1000000 : "") + " MB";
             started = false;
@@ -215,11 +294,33 @@ public class DownloadService extends Service {
             stopSelf();
             return;
         }
-        paused = false;
-        error = ok ? null : Games.NAMES[java.util.Arrays.asList(Games.IDS).indexOf(g)] + " was not found on the address list.";
-        ended = true;
-        started = false;
-        running = false;
+        String next = null;
+        synchronized (DownloadService.class) {
+            if (qTotal > 0 && !ok) failed.add(Games.NAMES[java.util.Arrays.asList(Games.IDS).indexOf(g)] + " (" + lastErr + ")");
+            if (!queue.isEmpty()) {
+                next = queue.remove(0);
+                qDone++;
+                qPrefix = "(" + (qDone + 1) + "/" + qTotal + ") ";
+                game = next;
+                done = 0;
+                total = 0;
+                text = qPrefix + "Connecting...";
+            } else {
+                paused = false;
+                if (qTotal > 0) {
+                    error = failed.isEmpty() ? null : "Failed: " + android.text.TextUtils.join(", ", failed);
+                    qTotal = 0;
+                    qPrefix = "";
+                } else error = ok ? null : Games.NAMES[java.util.Arrays.asList(Games.IDS).indexOf(g)] + " was not found on the address list" + (lastErr.isEmpty() ? "." : " (" + lastErr + ").");
+                ended = true;
+                started = false;
+                running = false;
+            }
+        }
+        if (next != null) {
+            run(next, qUrls, false);
+            return;
+        }
         stopForeground(true);
         notify(notification(g, ok ? "Download complete" : "Download failed", false, 0, 0));
         stopSelf();

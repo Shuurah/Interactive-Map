@@ -24,6 +24,7 @@ import java.net.URL;
 public class UpdateChecker extends JobService {
     private static final int JOB = 42;
     static final long HOUR = 60 * 60 * 1000L;
+    static final String DEFAULT_REPO = "Shuurah/Interactive-Map";
 
     static String slug(String r) {
         java.util.regex.Matcher m = java.util.regex.Pattern
@@ -77,6 +78,50 @@ public class UpdateChecker extends JobService {
         throw new Exception("release " + tag + " has no .apk file attached");
     }
 
+    // reads database_links.json from the repo root (quoted addresses, in {} or []) and adds new ones
+    // to the server list; returns how many were added, or -1 when the file could not be reached
+    static int fetchLinks(android.content.SharedPreferences sp, String slug) {
+        java.util.List<String> found = new java.util.ArrayList<>();
+        boolean reached = false;
+        for (String branch : new String[]{"HEAD", "main", "master"}) {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL("https://raw.githubusercontent.com/" + slug + "/" + branch + "/database_links.json").openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                if (c.getResponseCode() != 200) continue;
+                reached = true;
+                ByteArrayOutputStream o = new ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = in.read(buf)) > 0 && o.size() < 1 << 20) o.write(buf, 0, n);
+                }
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"([^\"]+)\"").matcher(o.toString("UTF-8"));
+                while (m.find()) {
+                    String u = m.group(1).trim();
+                    while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+                    if (!u.isEmpty() && !found.contains(u)) found.add(u);
+                }
+                break;
+            } catch (Exception ignored) {
+            }
+        }
+        if (!reached) return -1;
+        String raw = sp.getString("server_urls", null);
+        if (raw == null) raw = sp.getString("server_url", "");
+        java.util.List<String> cur = new java.util.ArrayList<>();
+        for (String x : raw.split("\\n")) if (!x.trim().isEmpty()) cur.add(x.trim());
+        int added = 0;
+        for (String u : found) {
+            if (!cur.contains(u)) {
+                cur.add(u);
+                added++;
+            }
+        }
+        if (added > 0) sp.edit().putString("server_urls", android.text.TextUtils.join("\n", cur)).remove("server_url").apply();
+        return added;
+    }
+
     static void schedule(Context c, boolean on) {
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (!on) {
@@ -93,11 +138,12 @@ public class UpdateChecker extends JobService {
     @Override
     public boolean onStartJob(final JobParameters p) {
         final android.content.SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
-        if (!sp.getBoolean("auto_update", false)) return false;
+        if (!sp.getBoolean("auto_update", true)) return false;
         new Thread(() -> {
             try {
-                String s = slug(sp.getString("update_repo", ""));
+                String s = slug(sp.getString("update_repo", DEFAULT_REPO));
                 if (s != null) {
+                    fetchLinks(sp, s);
                     String[] r = latest(this, s);
                     sp.edit().putLong("update_last_check", System.currentTimeMillis()).apply();
                     if (r.length > 1 && !r[0].equals(sp.getString("update_notified", ""))) {

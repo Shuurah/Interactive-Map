@@ -12,7 +12,7 @@ sync_one() {
   mkdir -p "$dst/assets/fonts"; [ -d "$src/site/assets/fonts" ] && cp "$src"/site/assets/fonts/* "$dst/assets/fonts/" || true
   cp "$src/site/assets/logo.png" "$src/site/assets/markers.png" "$dst/assets/"
   cp "$src"/site/assets/divider.* "$src"/site/assets/sidebar-bg.jpg "$dst/assets/" 2>/dev/null || true
-  cp "$src"/site/assets/sidebar.webp "$dst/assets/" 2>/dev/null || true
+  cp "$src"/site/assets/*.webp "$dst/assets/" 2>/dev/null || true
   [ -d "$src/site/assets/icons" ] && cp -r "$src/site/assets/icons" "$dst/assets/"
   [ -d "$src/site/assets/glyphs" ] && cp -r "$src/site/assets/glyphs" "$dst/assets/"
   [ $dbdata = 1 ] && return 0
@@ -59,3 +59,37 @@ sync_one /home/20017755/interactive_map/luigis_mansion_2 luigis_mansion_2
 sync_one /home/20017755/interactive_map/sable sable
 sync_one /home/20017755/interactive_map/wow_forever wow_forever
 sync_one /home/20017755/interactive_map/wow wow
+sync_one /home/20017755/interactive_map/pokopia pokopia
+sync_one /home/20017755/interactive_map/slime_rancher_2 slime_rancher_2
+sync_one /home/20017755/interactive_map/elden_ring_nightreign elden_ring_nightreign
+sync_one /home/20017755/interactive_map/pokemon_legend_z_a pokemon_legend_z_a
+sync_one /home/20017755/interactive_map/clair_obscur_exp_33 clair_obscur_exp_33
+sync_one /home/20017755/interactive_map/donkey_kong_bananza donkey_kong_bananza
+sync_one /home/20017755/interactive_map/satisfactory satisfactory
+sync_one /home/20017755/interactive_map/palworld palworld
+sync_one /home/20017755/interactive_map/hogwarts_legacy hogwarts_legacy
+sync_one /home/20017755/interactive_map/slime_rancher slime_rancher
+sync_one /home/20017755/interactive_map/zelda_oot_remake zelda_oot_remake
+sync_one /home/20017755/interactive_map/phantom-blade-zero phantom_blade_zero
+sync_one /home/20017755/interactive_map/ff_resonance ff_resonance
+sync_one /home/20017755/interactive_map/castelvania_belmonts_curses castelvania_belmonts_curses
+sync_one /home/20017755/interactive_map/pkm_legend_arceus pkm_legend_arceus
+sync_one /home/20017755/interactive_map/pkm_scarlet_violet pkm_scarlet_violet
+sync_one /home/20017755/interactive_map/pkm_fire_red_leaf_green pkm_fire_red_leaf_green
+sync_one /home/20017755/interactive_map/kingdom_heart_3 kingdom_heart_3
+sync_one /home/20017755/interactive_map/control_resonant control_resonant
+sync_one /home/20017755/interactive_map/silent_hill_townfall silent_hill_townfall
+sync_one /home/20017755/interactive_map/the_blood_of_dawnwalker the_blood_of_dawnwalker
+sync_one /home/20017755/interactive_map/mortal_shell_2 mortal_shell_2
+sync_one /home/20017755/interactive_map/onimusha_way_of_the_sword onimusha_way_of_the_sword
+sync_one /home/20017755/interactive_map/croc_legend_of_gobbos croc_legend_of_gobbos
+sync_one /home/20017755/interactive_map/beast_of_reincarnation beast_of_reincarnation
+sync_one /home/20017755/interactive_map/assassins_creed_black_flag_resynced assassins_creed_black_flag_resynced
+sync_one /home/20017755/interactive_map/007_first_light 007_first_light
+sync_one /home/20017755/interactive_map/metal_gear_solid_peace_walker metal_gear_solid_peace_walker
+sync_one /home/20017755/interactive_map/forza_horizon_6 forza_horizon_6
+sync_one /home/20017755/interactive_map/mina_the_hollower mina_the_hollower
+sync_one /home/20017755/interactive_map/metal_gear_solid_5 metal_gear_solid_5
+sync_one /home/20017755/interactive_map/the_adventures_of_elliot the_adventures_of_elliot
+sync_one /home/20017755/interactive_map/goat_simulator_3 goat_simulator_3
+sync_one /home/20017755/interactive_map/crimson_desert crimson_desert
